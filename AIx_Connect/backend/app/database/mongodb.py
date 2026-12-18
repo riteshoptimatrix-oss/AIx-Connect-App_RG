@@ -1,5 +1,6 @@
 from typing import Optional
 
+import certifi
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from pymongo import ASCENDING
 
@@ -16,9 +17,12 @@ class MongoDBManager:
     async def connect(self) -> None:
         """Connect to MongoDB, verify connectivity, and ensure required indexes."""
         settings = get_settings()
+        client_kwargs: dict = {"serverSelectionTimeoutMS": 10000}
+        if settings.MONGODB_URL.startswith("mongodb+srv://"):
+            client_kwargs["tlsCAFile"] = certifi.where()
         self.client = AsyncIOMotorClient(
             settings.MONGODB_URL,
-            serverSelectionTimeoutMS=5000,
+            **client_kwargs,
         )
         self.db = self.client[settings.MONGODB_DB_NAME]
         await self.client.admin.command("ping")

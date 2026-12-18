@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 class AppConfig {
   AppConfig._();
 
@@ -8,15 +6,15 @@ class AppConfig {
     defaultValue: '',
   );
 
+  static const String defaultProductionApiBaseUrl =
+      'https://aix-connect-app-rg.onrender.com/api/v1';
+
   static String get apiBaseUrl {
     if (_envApiBaseUrl.isNotEmpty) {
       return _envApiBaseUrl;
     }
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:8000/api/v1';
-    }
-    return 'http://127.0.0.1:8000/api/v1';
+    return defaultProductionApiBaseUrl;
   }
 
-  static const Duration connectTimeout = Duration(seconds: 15);
+  static const Duration connectTimeout = Duration(seconds: 60);
 }
