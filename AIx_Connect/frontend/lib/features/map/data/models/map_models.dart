@@ -208,3 +208,124 @@ class MapContactsResult {
     );
   }
 }
+
+class AskNetworkDirectoryItem {
+  const AskNetworkDirectoryItem({
+    required this.id,
+    required this.sourceType,
+    this.userId,
+    this.connectionId,
+    required this.contactName,
+    this.businessName = '',
+    this.businessCategories = const [],
+    this.profession = '',
+    this.mobileNumber = '',
+    this.additionalMobileNumbers = const [],
+    this.businessAddress = '',
+    this.location = '',
+    this.website = '',
+    this.email = '',
+    this.googleMapsLink = '',
+    this.username = '',
+    this.groupLabel = '',
+    this.matchReasons = const [],
+    this.score = 0,
+  });
+
+  final String id;
+  final String sourceType;
+  final String? userId;
+  final String? connectionId;
+  final String contactName;
+  final String businessName;
+  final List<String> businessCategories;
+  final String profession;
+  final String mobileNumber;
+  final List<String> additionalMobileNumbers;
+  final String businessAddress;
+  final String location;
+  final String website;
+  final String email;
+  final String googleMapsLink;
+  final String username;
+  final String groupLabel;
+  final List<String> matchReasons;
+  final int score;
+
+  bool get isConnection => sourceType == 'connection';
+
+  String get displayAddress =>
+      businessAddress.isNotEmpty ? businessAddress : location;
+
+  factory AskNetworkDirectoryItem.fromJson(Map<String, dynamic> json) {
+    final rawCats = json['business_categories'];
+    final rawExtra = json['additional_mobile_numbers'];
+    final rawReasons = json['match_reasons'];
+    return AskNetworkDirectoryItem(
+      id: (json['id'] ?? '').toString(),
+      sourceType: (json['source_type'] ?? 'contact').toString(),
+      userId: json['user_id']?.toString(),
+      connectionId: json['connection_id']?.toString(),
+      contactName: (json['contact_name'] ?? json['name'] ?? '').toString(),
+      businessName: (json['business_name'] ?? '').toString(),
+      businessCategories: rawCats is List
+          ? rawCats.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      profession: (json['profession'] ?? '').toString(),
+      mobileNumber: (json['mobile_number'] ?? '').toString(),
+      additionalMobileNumbers: rawExtra is List
+          ? rawExtra.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      businessAddress: (json['business_address'] ?? '').toString(),
+      location: (json['location'] ?? '').toString(),
+      website: (json['website'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      googleMapsLink: (json['google_maps_link'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      groupLabel: (json['group_label'] ?? '').toString(),
+      matchReasons: rawReasons is List
+          ? rawReasons
+              .map((e) => e.toString())
+              .where((s) => s.isNotEmpty)
+              .toList()
+          : const [],
+      score: (json['score'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AskNetworkDirectoryResponse {
+  const AskNetworkDirectoryResponse({
+    required this.query,
+    this.interpretedLocation,
+    this.interpretedKeywords = const [],
+    this.totalCount = 0,
+    this.items = const [],
+  });
+
+  final String query;
+  final String? interpretedLocation;
+  final List<String> interpretedKeywords;
+  final int totalCount;
+  final List<AskNetworkDirectoryItem> items;
+
+  factory AskNetworkDirectoryResponse.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final items = rawItems is List
+        ? rawItems
+            .whereType<Map<String, dynamic>>()
+            .map(AskNetworkDirectoryItem.fromJson)
+            .toList()
+        : <AskNetworkDirectoryItem>[];
+    final rawKw = json['interpreted_keywords'];
+    return AskNetworkDirectoryResponse(
+      query: (json['query'] ?? '').toString(),
+      interpretedLocation: json['interpreted_location']?.toString(),
+      interpretedKeywords: rawKw is List
+          ? rawKw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? items.length,
+      items: items,
+    );
+  }
+}

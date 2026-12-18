@@ -5,6 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from pymongo import ASCENDING, DESCENDING
 
 from app.core.config import get_settings
+from app.models.business_categories import ensure_business_categories_seeded
 from app.models.user import generate_username_candidate, normalize_username
 
 
@@ -41,6 +42,16 @@ class MongoDBManager:
             name="uq_users_username",
         )
         await users.create_index([("full_name", ASCENDING)], name="idx_users_full_name")
+        await users.create_index([("user_type", ASCENDING)], name="idx_users_user_type")
+        await users.create_index(
+            [("user_type", ASCENDING), ("business_profile_completed", ASCENDING)],
+            name="idx_users_business_ready",
+        )
+        await users.create_index(
+            [("business_profile.business_categories", ASCENDING)],
+            name="idx_users_business_cats",
+        )
+        await ensure_business_categories_seeded(self.db)
 
         revoked_tokens = self.db["revoked_tokens"]
         await revoked_tokens.create_index(

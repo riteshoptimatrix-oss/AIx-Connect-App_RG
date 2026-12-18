@@ -82,6 +82,43 @@ class AuthRepository {
     }
   }
 
+  Future<List<BusinessCategoryModel>> fetchBusinessCategories() async {
+    try {
+      final json = await apiClient.get('/profile/business-categories');
+      final rawItems = json['items'];
+      if (rawItems is List && rawItems.isNotEmpty) {
+        return rawItems
+            .whereType<Map<String, dynamic>>()
+            .map(BusinessCategoryModel.fromJson)
+            .where((c) => c.name.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return BusinessCategoryModel.defaultCategories;
+  }
+
+  Future<UserModel> updateUserType(String userType) async {
+    final json = await apiClient.put(
+      '/profile/user-type',
+      body: {'user_type': userType},
+      requiresAuth: true,
+    );
+    final user = UserModel.fromJson(json);
+    await secureStorage.saveUserJson(jsonEncode(user.toJson()));
+    return user;
+  }
+
+  Future<UserModel> saveBusinessProfile(BusinessProfileModel profile) async {
+    final json = await apiClient.put(
+      '/profile/business',
+      body: profile.toJson(),
+      requiresAuth: true,
+    );
+    final user = UserModel.fromJson(json);
+    await secureStorage.saveUserJson(jsonEncode(user.toJson()));
+    return user;
+  }
+
   Future<void> _persistSession(AuthResponseModel authResponse) async {
     await Future.wait([
       secureStorage.saveAccessToken(authResponse.accessToken),

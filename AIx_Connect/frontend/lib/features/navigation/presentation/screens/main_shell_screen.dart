@@ -114,7 +114,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ScanCardPage(isActive: _currentIndex == 2),
       ContactsPage(onScanCardTap: () => _navigateToTab(2)),
       ConnectionsPage(isActive: _currentIndex == 4),
-      const ProfilePage(),
+      ProfilePage(isActive: _currentIndex == 5),
     ];
 
     return Scaffold(

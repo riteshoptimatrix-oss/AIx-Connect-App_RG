@@ -1,8 +1,12 @@
 from datetime import datetime, timezone
 import re
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+
+USER_TYPE_EXPLORER = "explorer"
+USER_TYPE_BUSINESS_OWNER = "business_owner"
+VALID_USER_TYPES = {USER_TYPE_EXPLORER, USER_TYPE_BUSINESS_OWNER}
 
 
 def normalize_username(raw: str) -> str:
@@ -32,6 +36,9 @@ def new_user_document(
     headline: str = "",
     company: str = "",
     avatar_url: str = "",
+    user_type: Optional[str] = None,
+    business_profile_completed: bool = False,
+    business_profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Construct a MongoDB document for a newly registered user."""
     now = datetime.now(timezone.utc)
@@ -45,10 +52,44 @@ def new_user_document(
         "headline": headline.strip(),
         "company": company.strip(),
         "avatar_url": avatar_url.strip(),
+        "user_type": user_type,
+        "business_profile_completed": bool(business_profile_completed),
+        "business_profile": business_profile,
         "password_hash": password_hash,
         "is_active": True,
         "created_at": now,
         "updated_at": now,
+    }
+
+
+def serialize_business_profile(raw: Any) -> Optional[Dict[str, Any]]:
+    """Normalize persisted business profile data safely."""
+    if not isinstance(raw, dict):
+        return None
+    raw_categories = raw.get("business_categories")
+    categories: List[str] = []
+    if isinstance(raw_categories, list):
+        categories = [str(c).strip() for c in raw_categories if str(c).strip()]
+    primary_cat = str(raw.get("business_category") or "").strip()
+    if not categories and primary_cat:
+        categories = [primary_cat]
+    raw_extra = raw.get("additional_mobile_numbers")
+    extra_numbers: List[str] = (
+        [str(n).strip() for n in raw_extra if str(n).strip()]
+        if isinstance(raw_extra, list)
+        else []
+    )
+    return {
+        "full_name": str(raw.get("full_name") or "").strip(),
+        "business_name": str(raw.get("business_name") or "").strip(),
+        "mobile_number": str(raw.get("mobile_number") or "").strip(),
+        "additional_mobile_numbers": extra_numbers,
+        "business_address": str(raw.get("business_address") or "").strip(),
+        "website": str(raw.get("website") or "").strip(),
+        "email_address": str(raw.get("email_address") or "").strip().lower(),
+        "google_maps_link": str(raw.get("google_maps_link") or "").strip(),
+        "business_categories": categories,
+        "updated_at": raw.get("updated_at"),
     }
 
 
@@ -59,6 +100,14 @@ def serialize_user_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         str(doc.get("full_name") or ""),
         str(doc.get("email") or ""),
     )
+    raw_user_type = doc.get("user_type")
+    user_type = (
+        str(raw_user_type).strip().lower()
+        if isinstance(raw_user_type, str) and raw_user_type.strip().lower() in VALID_USER_TYPES
+        else None
+    )
+    business_profile = serialize_business_profile(doc.get("business_profile"))
+    completed = bool(doc.get("business_profile_completed", False)) and business_profile is not None
     return {
         "id": str(user_id) if isinstance(user_id, ObjectId) else str(user_id),
         "full_name": doc["full_name"],
@@ -67,6 +116,9 @@ def serialize_user_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         "headline": str(doc.get("headline") or ""),
         "company": str(doc.get("company") or ""),
         "avatar_url": str(doc.get("avatar_url") or ""),
+        "user_type": user_type,
+        "business_profile_completed": completed,
+        "business_profile": business_profile,
         "is_active": bool(doc.get("is_active", True)),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],

@@ -10,6 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../connections/data/models/connection_models.dart';
+import '../../../connections/presentation/screens/private_chat_page.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../contacts/presentation/screens/add_contact_page.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
@@ -18,6 +20,7 @@ import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../../data/models/map_models.dart';
 import '../providers/map_provider.dart';
+import '../widgets/ask_my_network_section.dart';
 
 class MapPage extends StatefulWidget {
   const MapPage({
@@ -38,12 +41,14 @@ class MapPage extends StatefulWidget {
 class _MapPageState extends State<MapPage> {
   final MapController _mapController = MapController();
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _askNetworkController = TextEditingController();
   String? _lastAppliedInitialFilter;
   LatLng? _lastAutoCenteredUserPos;
   bool _hasAutoFittedPins = false;
 
   bool _lastAppliedActive = false;
   bool _mapReady = false;
+  bool _isAskNetworkExpanded = true;
 
   @override
   void initState() {
@@ -92,6 +97,7 @@ class _MapPageState extends State<MapPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _askNetworkController.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -307,7 +313,9 @@ class _MapPageState extends State<MapPage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
     final provider = context.watch<MapProvider>();
+    final canAskNetwork = auth.user?.canUseAskMyNetwork ?? false;
 
     if (provider.sessionExpired) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -317,29 +325,50 @@ class _MapPageState extends State<MapPage> {
 
     final pins = provider.mapPinContacts;
     final listItems = provider.listContacts;
+    final showAskResults = canAskNetwork && provider.hasAskedNetwork;
 
     return Column(
       children: [
-        _MapControlsHeader(
-          provider: provider,
-          searchController: _searchController,
-          pinCount: pins.length,
-          totalCount: listItems.length,
-          onScanQrTap: () => _scanLeadQr(provider),
-          onAddContactTap: () => _openAddContact(provider),
-          onRefreshTap: () async {
-            _lastAutoCenteredUserPos = null;
-            _hasAutoFittedPins = false;
-            await Future.wait([
-              provider.detectUserLocation(),
-              provider.loadMapContacts(force: true),
-            ]);
-            if (mounted) {
-              _syncCameraAfterLoad(provider);
-            }
-          },
-        ),
-        if (provider.locationStatus != UserLocationStatus.granted &&
+        if (!showAskResults)
+          _MapControlsHeader(
+            provider: provider,
+            searchController: _searchController,
+            pinCount: pins.length,
+            totalCount: listItems.length,
+            onScanQrTap: () => _scanLeadQr(provider),
+            onAddContactTap: () => _openAddContact(provider),
+            onRefreshTap: () async {
+              _lastAutoCenteredUserPos = null;
+              _hasAutoFittedPins = false;
+              await Future.wait([
+                provider.detectUserLocation(),
+                provider.loadMapContacts(force: true),
+              ]);
+              if (mounted) {
+                _syncCameraAfterLoad(provider);
+              }
+            },
+          ),
+        if (canAskNetwork)
+          AskMyNetworkCard(
+            controller: _askNetworkController,
+            isExpanded: _isAskNetworkExpanded,
+            isSearching: provider.isAskingNetwork,
+            onToggleExpand: () {
+              setState(() => _isAskNetworkExpanded = !_isAskNetworkExpanded);
+            },
+            onSubmitSearch: (query) {
+              FocusScope.of(context).unfocus();
+              provider.searchAskNetwork(query);
+            },
+            onClearSearch: () {
+              _askNetworkController.clear();
+              provider.clearAskNetwork();
+              setState(() {});
+            },
+          ),
+        if (!showAskResults &&
+            provider.locationStatus != UserLocationStatus.granted &&
             provider.locationStatus != UserLocationStatus.initial &&
             provider.locationStatus != UserLocationStatus.loading &&
             provider.locationMessage != null)
@@ -359,7 +388,7 @@ class _MapPageState extends State<MapPage> {
               }
             },
           ),
-        if (provider.errorMessage != null)
+        if (!showAskResults && provider.errorMessage != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
             child: Container(
@@ -383,9 +412,33 @@ class _MapPageState extends State<MapPage> {
             ),
           ),
         Expanded(
-          child: provider.viewMode == MapViewMode.map
-              ? _buildMapView(provider, pins)
-              : _buildListView(provider, listItems),
+          child: showAskResults
+              ? AskMyNetworkResultsView(
+                  provider: provider,
+                  onBackToMap: () => provider.clearAskNetwork(),
+                  onMessageConnection: (item) {
+                    if (item.userId == null) return;
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PrivateChatPage(
+                          targetUser: PublicUserProfile(
+                            id: item.userId!,
+                            fullName: item.contactName,
+                            username: item.username,
+                            email: item.email,
+                            headline: item.businessCategories.join(' • '),
+                            company: item.businessName,
+                            relationshipStatus: 'CONNECTED',
+                            connectionId: item.connectionId,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                )
+              : provider.viewMode == MapViewMode.map
+                  ? _buildMapView(provider, pins)
+                  : _buildListView(provider, listItems),
         ),
       ],
     );

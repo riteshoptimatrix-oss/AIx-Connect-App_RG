@@ -15,16 +15,24 @@ class AuthProvider extends ChangeNotifier {
   AuthStatus _status = AuthStatus.unknown;
   UserModel? _user;
   bool _isLoading = false;
+  bool _isSavingProfile = false;
   String? _errorMessage;
+  String? _profileErrorMessage;
+  List<BusinessCategoryModel> _businessCategories =
+      BusinessCategoryModel.defaultCategories;
 
   AuthStatus get status => _status;
   UserModel? get user => _user;
   bool get isLoading => _isLoading;
+  bool get isSavingProfile => _isSavingProfile;
   String? get errorMessage => _errorMessage;
+  String? get profileErrorMessage => _profileErrorMessage;
+  List<BusinessCategoryModel> get businessCategories => _businessCategories;
 
   void clearError() {
-    if (_errorMessage != null) {
+    if (_errorMessage != null || _profileErrorMessage != null) {
       _errorMessage = null;
+      _profileErrorMessage = null;
       notifyListeners();
     }
   }
@@ -110,6 +118,60 @@ class AuthProvider extends ChangeNotifier {
     } catch (_) {
       _errorMessage = 'An unexpected error occurred. Please try again.';
       _isLoading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> loadBusinessCategories() async {
+    _businessCategories = await _repository.fetchBusinessCategories();
+    notifyListeners();
+  }
+
+  Future<bool> selectUserType(String userType) async {
+    _isSavingProfile = true;
+    _profileErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await _repository.updateUserType(userType);
+      _user = updated;
+      _isSavingProfile = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      _profileErrorMessage = e.message;
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _profileErrorMessage = 'Could not save your profile type. Please try again.';
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> saveBusinessProfile(BusinessProfileModel profile) async {
+    _isSavingProfile = true;
+    _profileErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await _repository.saveBusinessProfile(profile);
+      _user = updated;
+      _isSavingProfile = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      _profileErrorMessage = e.message;
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _profileErrorMessage =
+          'Could not save Business Profile. Please check your entries and try again.';
+      _isSavingProfile = false;
       notifyListeners();
       return false;
     }

@@ -57,15 +57,65 @@ class _InMemorySecureStorage extends SecureStorageService {
 
 class _TestAuthRepository extends AuthRepository {
   _TestAuthRepository(SecureStorageService storage, {this.restoredUser})
-      : super(
+      : _current = restoredUser,
+        super(
           apiClient: ApiClient(secureStorage: storage),
           secureStorage: storage,
         );
 
   final UserModel? restoredUser;
+  UserModel? _current;
+  int updateUserTypeCalls = 0;
 
   @override
-  Future<UserModel?> restoreSession() async => restoredUser;
+  Future<UserModel?> restoreSession() async => _current ?? restoredUser;
+
+  @override
+  Future<List<BusinessCategoryModel>> fetchBusinessCategories() async =>
+      BusinessCategoryModel.defaultCategories;
+
+  @override
+  Future<UserModel> updateUserType(String userType) async {
+    updateUserTypeCalls += 1;
+    final base = _current!;
+    _current = UserModel(
+      id: base.id,
+      fullName: base.fullName,
+      email: base.email,
+      username: base.username,
+      headline: base.headline,
+      company: base.company,
+      avatarUrl: base.avatarUrl,
+      userType: userType,
+      businessProfileCompleted: base.businessProfileCompleted,
+      businessProfile: base.businessProfile,
+      isActive: base.isActive,
+      createdAt: base.createdAt,
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    return _current!;
+  }
+
+  @override
+  Future<UserModel> saveBusinessProfile(BusinessProfileModel profile) async {
+    final base = _current!;
+    _current = UserModel(
+      id: base.id,
+      fullName: profile.fullName,
+      email: base.email,
+      username: base.username,
+      headline: profile.businessCategories.join(' • '),
+      company: profile.businessName,
+      avatarUrl: base.avatarUrl,
+      userType: 'business_owner',
+      businessProfileCompleted: true,
+      businessProfile: profile,
+      isActive: base.isActive,
+      createdAt: base.createdAt,
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    return _current!;
+  }
 }
 
 class _UnavailableDashboardRepository extends DashboardRepository {
@@ -290,6 +340,52 @@ class _TestMapRepository extends MapRepository {
       availablePlots: const ['Plot 42', 'Plot 9', '409'],
       totalCount: items.length,
       geocodedCount: items.where((c) => c.hasCoordinates).length,
+    );
+  }
+
+  final List<AskNetworkDirectoryItem> networkItems = const [
+    AskNetworkDirectoryItem(
+      id: 'net-int-1',
+      sourceType: 'connection',
+      userId: 'user-m1',
+      connectionId: 'conn-m1',
+      contactName: 'Meera Kapoor',
+      businessName: 'Kapoor Interior Studio',
+      businessCategories: ['Interior Design', 'Architecture'],
+      profession: 'Interior Designer',
+      mobileNumber: '+91 9820011223',
+      additionalMobileNumbers: ['+91 9820099887'],
+      businessAddress: 'Lower Parel, Mumbai',
+      location: 'Lower Parel, Mumbai',
+      website: 'https://kapoorinteriors.in',
+      email: 'meera@kapoorinteriors.in',
+      googleMapsLink: 'https://maps.google.com/?q=19.002,72.830',
+      username: 'meerak',
+      groupLabel: 'Connected Network',
+    ),
+  ];
+
+  @override
+  Future<AskNetworkDirectoryResponse> askMyNetwork({
+    required String query,
+    String filterBy = 'all',
+  }) async {
+    final qLower = query.toLowerCase();
+    final matched = networkItems.where((item) {
+      final hay = [
+        item.contactName,
+        item.businessName,
+        item.businessCategories.join(' '),
+        item.profession,
+        item.businessAddress,
+      ].join(' ').toLowerCase();
+      return qLower.contains('interior') || hay.contains(qLower);
+    }).toList();
+    return AskNetworkDirectoryResponse(
+      query: query,
+      interpretedLocation: qLower.contains('mumbai') ? 'mumbai' : null,
+      totalCount: matched.length,
+      items: matched,
     );
   }
 }
@@ -1157,5 +1253,251 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PrivateChatPage), findsNothing);
     expect(find.text('My Connections (1)'), findsOneWidget);
+  });
+
+  testWidgets('Profile shows user type popup once for Explorer and keeps Maps unchanged',
+      (tester) async {
+    final storage = _InMemorySecureStorage();
+    final unsetUser = UserModel(
+      id: 'user-exp',
+      fullName: 'Explorer Sam',
+      email: 'sam@example.com',
+      username: 'samexp',
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authRepo = _TestAuthRepository(storage, restoredUser: unsetUser);
+    final authProvider = AuthProvider(authRepository: authRepo);
+    await authProvider.initializeSession();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<DashboardProvider>(
+            create: (_) => DashboardProvider(
+              repository: _UnavailableDashboardRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>(
+            create: (_) =>
+                ContactsProvider(repository: _TestContactsRepository(storage)),
+          ),
+          ChangeNotifierProvider<ScanCardProvider>(
+            create: (_) => ScanCardProvider(
+              repository: _TestScanCardRepository(
+                storage,
+                _TestContactsRepository(storage),
+              ),
+            ),
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>(
+            create: (_) => ConnectionsProvider(
+              repository: _TestConnectionsRepository(storage),
+              enableRealtime: false,
+            ),
+          ),
+          ChangeNotifierProvider<MapProvider>(
+            create: (_) => MapProvider(
+              repository: _TestMapRepository(storage),
+              locationFetcher: () async => const UserLocationOutcome(
+                status: UserLocationStatus.denied,
+                message: 'Denied',
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShellScreen(initialIndex: 5)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // First-visit popup asks Explorer vs Business Owner
+    expect(
+      find.text('Are you an Explorer or a Business Owner?'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Explorer'));
+    await tester.pumpAndSettle();
+
+    expect(authProvider.user?.isExplorer, isTrue);
+    expect(find.text('Are you an Explorer or a Business Owner?'), findsNothing);
+    expect(find.text('Business Profile Setup'), findsNothing);
+
+    // Navigating away and back to Profile must NOT re-show the popup
+    await tester.tap(find.text('Map'));
+    await tester.pumpAndSettle();
+
+    // Explorer Maps page stays unchanged (no Ask My Network search input)
+    expect(
+      find.widgetWithText(
+        TextField,
+        'Search by business, profession, requirement, location, or group...',
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Are you an Explorer or a Business Owner?'), findsNothing);
+  });
+
+  testWidgets('Business Owner completes Business Profile setup and uses Ask My Network on Maps',
+      (tester) async {
+    final storage = _InMemorySecureStorage();
+    final unsetUser = UserModel(
+      id: 'user-biz',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@biz.com',
+      username: 'riteshbiz',
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authRepo = _TestAuthRepository(storage, restoredUser: unsetUser);
+    final authProvider = AuthProvider(authRepository: authRepo);
+    await authProvider.initializeSession();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<DashboardProvider>(
+            create: (_) => DashboardProvider(
+              repository: _UnavailableDashboardRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>(
+            create: (_) =>
+                ContactsProvider(repository: _TestContactsRepository(storage)),
+          ),
+          ChangeNotifierProvider<ScanCardProvider>(
+            create: (_) => ScanCardProvider(
+              repository: _TestScanCardRepository(
+                storage,
+                _TestContactsRepository(storage),
+              ),
+            ),
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>(
+            create: (_) => ConnectionsProvider(
+              repository: _TestConnectionsRepository(storage),
+              enableRealtime: false,
+            ),
+          ),
+          ChangeNotifierProvider<MapProvider>(
+            create: (_) => MapProvider(
+              repository: _TestMapRepository(storage),
+              locationFetcher: () async => const UserLocationOutcome(
+                status: UserLocationStatus.denied,
+                message: 'Denied',
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShellScreen(initialIndex: 5)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Business Owner'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Business Profile Setup'), findsOneWidget);
+
+    // Fill required business fields + additional mobile + searchable category
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Business Name *'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Business Name *'),
+      'OptiTech Solutions',
+    );
+    await tester.ensureVisible(
+      find.text('Search and select business categories...'),
+    );
+    await tester.tap(find.text('Search and select business categories...'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(
+        TextField,
+        'Search categories (e.g. Interior, IT, Retail)...',
+      ),
+      'Interior',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Interior Design'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Done (1)'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Mobile Number *'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Mobile Number *'),
+      '+91 9898011223',
+    );
+    await tester.ensureVisible(find.text('Add Number'));
+    await tester.tap(find.text('Add Number'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Additional Mobile #1'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Additional Mobile #1'),
+      '+91 9898099887',
+    );
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Business Address *'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Business Address *'),
+      'SG Highway, Ahmedabad',
+    );
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Google Maps Link *'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Google Maps Link *'),
+      'https://maps.google.com/?q=23.0225,72.5714',
+    );
+    await tester.ensureVisible(
+      find.widgetWithText(TextFormField, 'Website (Optional)'),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Website (Optional)'),
+      'https://optitech.in',
+    );
+
+    await tester.ensureVisible(find.text('Save Business Profile'));
+    await tester.tap(find.text('Save Business Profile'));
+    await tester.pumpAndSettle();
+
+    expect(authProvider.user?.canUseAskMyNetwork, isTrue);
+    expect(find.text('OptiTech Solutions • Ask My Network Unlocked'), findsOneWidget);
+
+    // Switch to Map tab -> Ask My Network is now visible!
+    await tester.tap(find.text('Map'));
+    await tester.pumpAndSettle();
+
+    final askInput = find.widgetWithText(
+      TextField,
+      'Search by business, profession, requirement, location, or group...',
+    );
+    expect(askInput, findsOneWidget);
+
+    await tester.enterText(askInput, 'I need an interior designer in Mumbai.');
+    await tester.tap(find.text('Search').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Meera Kapoor'), findsOneWidget);
+    expect(find.text('Kapoor Interior Studio'), findsOneWidget);
+    expect(find.text('View Profile'), findsOneWidget);
+    expect(find.text('Call'), findsOneWidget);
+    expect(find.text('Visit Website'), findsOneWidget);
+    expect(find.text('View Location on Google Maps'), findsOneWidget);
   });
 }

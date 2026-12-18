@@ -119,4 +119,20 @@ class MapRepository {
     );
     return SavedScannedContact.fromJson(json);
   }
+
+  Future<AskNetworkDirectoryResponse> askMyNetwork({
+    required String query,
+    String filterBy = 'all',
+  }) async {
+    final params = <String, String>{
+      'q': query.trim(),
+      'by': filterBy,
+    };
+    final qs = Uri(queryParameters: params).query;
+    final json = await apiClient.get(
+      '/network/ask?$qs',
+      requiresAuth: true,
+    );
+    return AskNetworkDirectoryResponse.fromJson(json);
+  }
 }

@@ -52,6 +52,12 @@ class MapProvider extends ChangeNotifier {
   bool _isResolvingSharedLead = false;
   bool _isSavingSharedLead = false;
 
+  bool _isAskingNetwork = false;
+  bool _hasAskedNetwork = false;
+  String _askNetworkQuery = '';
+  String? _askNetworkError;
+  AskNetworkDirectoryResponse? _askNetworkResponse;
+
   bool get isLoading => _isLoading;
   bool get isEnriching => _isEnriching;
   bool get hasLoaded => _hasLoaded;
@@ -75,6 +81,14 @@ class MapProvider extends ChangeNotifier {
   MapContact? get sharedLeadContact => _sharedLeadContact;
   bool get isResolvingSharedLead => _isResolvingSharedLead;
   bool get isSavingSharedLead => _isSavingSharedLead;
+
+  bool get isAskingNetwork => _isAskingNetwork;
+  bool get hasAskedNetwork => _hasAskedNetwork;
+  String get askNetworkQuery => _askNetworkQuery;
+  String? get askNetworkError => _askNetworkError;
+  AskNetworkDirectoryResponse? get askNetworkResponse => _askNetworkResponse;
+  List<AskNetworkDirectoryItem> get askNetworkResults =>
+      _askNetworkResponse?.items ?? const [];
 
   bool isSharedLeadNotSaved(MapContact contact) {
     if (_sharedLeadContact == null || _sharedLeadContact!.id != contact.id) {
@@ -539,6 +553,43 @@ class MapProvider extends ChangeNotifier {
     _searchQuery = '';
     _filterWithinRadius = false;
     _selectedContact = null;
+    notifyListeners();
+  }
+
+  Future<void> searchAskNetwork(String rawQuery) async {
+    final cleaned = rawQuery.trim();
+    if (cleaned.isEmpty) {
+      clearAskNetwork();
+      return;
+    }
+
+    _askNetworkQuery = cleaned;
+    _hasAskedNetwork = true;
+    _isAskingNetwork = true;
+    _askNetworkError = null;
+    notifyListeners();
+
+    try {
+      _askNetworkResponse = await repository.askMyNetwork(query: cleaned);
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _askNetworkError = e.message;
+      _askNetworkResponse = null;
+    } catch (_) {
+      _askNetworkError = 'Unable to search your network right now.';
+      _askNetworkResponse = null;
+    } finally {
+      _isAskingNetwork = false;
+      notifyListeners();
+    }
+  }
+
+  void clearAskNetwork() {
+    _askNetworkQuery = '';
+    _hasAskedNetwork = false;
+    _isAskingNetwork = false;
+    _askNetworkError = null;
+    _askNetworkResponse = null;
     notifyListeners();
   }
 

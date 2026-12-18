@@ -9,9 +9,12 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/forgot_password_screen.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../connections/presentation/providers/connections_provider.dart';
+import '../widgets/business_profile_widgets.dart';
 
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+  const ProfilePage({super.key, this.isActive = true});
+
+  final bool isActive;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -19,6 +22,48 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _isRefreshing = false;
+  bool _isEditingBusinessProfile = false;
+  bool _isTypeDialogOpen = false;
+  bool _categoriesLoaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeLoadAndPrompt();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _maybeLoadAndPrompt();
+    }
+  }
+
+  void _maybeLoadAndPrompt() {
+    if (!widget.isActive) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !widget.isActive) return;
+      final auth = context.read<AuthProvider>();
+      final user = auth.user;
+      if (user == null) return;
+
+      if (!_categoriesLoaded && (user.isBusinessOwner || user.needsUserTypeSelection)) {
+        _categoriesLoaded = true;
+        auth.loadBusinessCategories();
+      }
+
+      if (user.needsUserTypeSelection && !_isTypeDialogOpen) {
+        _isTypeDialogOpen = true;
+        final chosen = await showUserTypeSelectionDialog(context);
+        _isTypeDialogOpen = false;
+        if (!mounted) return;
+        if (chosen == 'business_owner') {
+          setState(() => _isEditingBusinessProfile = true);
+        }
+      }
+    });
+  }
 
   String _formatDate(DateTime dt) {
     final local = dt.toLocal();
@@ -167,6 +212,45 @@ class _ProfilePageState extends State<ProfilePage> {
                     onRefresh: _isRefreshing ? null : _refreshProfile,
                     isRefreshing: _isRefreshing,
                   ),
+                  if (user != null && user.isBusinessOwner) ...[
+                    const SizedBox(height: 16),
+                    if (!user.businessProfileCompleted || _isEditingBusinessProfile)
+                      BusinessProfileFormCard(
+                        user: user,
+                        categories: auth.businessCategories,
+                        isSaving: auth.isSavingProfile,
+                        errorMessage: auth.profileErrorMessage,
+                        onCancel: user.businessProfileCompleted
+                            ? () => setState(() => _isEditingBusinessProfile = false)
+                            : null,
+                        onSave: (payload) async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final ok = await context
+                              .read<AuthProvider>()
+                              .saveBusinessProfile(payload);
+                          if (!mounted) return;
+                          if (ok) {
+                            setState(() => _isEditingBusinessProfile = false);
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Business Profile saved! Ask My Network is unlocked on Maps.',
+                                ),
+                                backgroundColor: AppColors.success,
+                              ),
+                            );
+                          }
+                        },
+                      )
+                    else
+                      SavedBusinessProfileCard(
+                        profile: user.businessProfile!,
+                        onEdit: () {
+                          auth.loadBusinessCategories();
+                          setState(() => _isEditingBusinessProfile = true);
+                        },
+                      ),
+                  ],
                   const SizedBox(height: 16),
                   LayoutBuilder(
                     builder: (context, constraints) {
