@@ -67,6 +67,8 @@ class SavedScannedContact {
     this.latitude,
     this.longitude,
     this.mapUrl = '',
+    this.locationPrecision = '',
+    this.locationSource = '',
     this.isScannedCard = true,
     required this.createdAt,
     required this.updatedAt,
@@ -87,6 +89,8 @@ class SavedScannedContact {
   final double? latitude;
   final double? longitude;
   final String mapUrl;
+  final String locationPrecision;
+  final String locationSource;
   final bool isScannedCard;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -118,6 +122,8 @@ class SavedScannedContact {
       latitude: rawLat is num ? rawLat.toDouble() : null,
       longitude: rawLng is num ? rawLng.toDouble() : null,
       mapUrl: (json['map_url'] ?? '').toString(),
+      locationPrecision: (json['location_precision'] ?? '').toString(),
+      locationSource: (json['location_source'] ?? '').toString(),
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
       createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),

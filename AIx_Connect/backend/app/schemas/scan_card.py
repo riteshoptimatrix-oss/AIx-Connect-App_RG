@@ -102,6 +102,8 @@ class ScannedContactResponse(ScannedContactBase):
 
     id: str
     user_id: str
+    location_precision: str = ""
+    location_source: str = ""
     raw_front_text: str = ""
     raw_back_text: str = ""
     is_scanned_card: bool = True

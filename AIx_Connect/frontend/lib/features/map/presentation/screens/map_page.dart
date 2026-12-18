@@ -251,8 +251,14 @@ class _MapPageState extends State<MapPage> {
         provider.selectContact(mapContact);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            _mapController.move(mapContact.latLng!, 14.0);
+            _mapController.move(mapContact.latLng!, 14.5);
           }
+        });
+      }
+      if (mapContact.needsPrecisionUpgrade) {
+        Future<void>.delayed(const Duration(seconds: 8), () async {
+          if (!mounted) return;
+          await provider.loadMapContacts(force: true);
         });
       }
     }
@@ -543,7 +549,7 @@ class _MapPageState extends State<MapPage> {
                   },
                 ),
               ],
-              if (provider.unresolvedCount > 0) ...[
+              if (provider.unresolvedCount > 0 || provider.impreciseCount > 0) ...[
                 const SizedBox(height: 8),
                 ActionChip(
                   backgroundColor: AppColors.surfaceWhite,
@@ -559,7 +565,9 @@ class _MapPageState extends State<MapPage> {
                           color: AppColors.indigoPrimary,
                         ),
                   label: Text(
-                    'Geocode ${provider.unresolvedCount}',
+                    provider.unresolvedCount > 0
+                        ? 'Geocode ${provider.unresolvedCount}'
+                        : 'Verify ${provider.impreciseCount} Pin${provider.impreciseCount == 1 ? '' : 's'}',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -570,8 +578,10 @@ class _MapPageState extends State<MapPage> {
                       ? null
                       : () async {
                           final updated =
-                              await provider.enrichMissingLocations();
-                          _showSnackBar('Geocoded $updated contact(s).');
+                              await provider.enrichMissingLocations(
+                            runPlaywright: true,
+                          );
+                          _showSnackBar('Verified location for $updated contact(s).');
                           if (mounted) _fitPinsAndUser(provider);
                         },
                 ),
@@ -650,8 +660,13 @@ class _MapPageState extends State<MapPage> {
                 onOpenGoogleMaps: () => _openInGoogleMaps(selected),
                 onLocate: () async {
                   final ok = await provider.locateSingleContact(selected.id);
+                  if (!mounted) return;
                   if (ok) {
-                    _showSnackBar('Location & map URL updated.');
+                    final refreshed = provider.selectedContact;
+                    if (refreshed != null && refreshed.hasCoordinates) {
+                      _mapController.move(refreshed.latLng!, 14.5);
+                    }
+                    _showSnackBar('Exact pin & Google Maps link updated.');
                   }
                 },
               ),
@@ -1259,6 +1274,18 @@ class _SelectedContactMapCard extends StatelessWidget {
                         ? AppColors.ceruleanAccent
                         : AppColors.amberGold,
                   ),
+                if (contact.hasCoordinates)
+                  _TagPill(
+                    icon: contact.isExactLocation
+                        ? Icons.verified_outlined
+                        : Icons.gps_not_fixed_rounded,
+                    label: contact.isExactLocation
+                        ? 'Exact Pin'
+                        : 'Approx. Location',
+                    color: contact.isExactLocation
+                        ? AppColors.success
+                        : AppColors.amberGold,
+                  ),
               ],
             ),
             if (contact.mapUrl.isNotEmpty) ...[
@@ -1283,9 +1310,26 @@ class _SelectedContactMapCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  IconButton(
+                    tooltip: 'Re-verify exact pin',
+                    visualDensity: VisualDensity.compact,
+                    icon: isLocating
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.my_location_rounded,
+                            size: 16,
+                            color: AppColors.indigoPrimary,
+                          ),
+                    onPressed: isLocating ? null : onLocate,
+                  ),
                 ],
               ),
-            ] else ...[
+            ],
+            if (contact.mapUrl.isEmpty || !contact.isExactLocation) ...[
               const SizedBox(height: 6),
               Align(
                 alignment: Alignment.centerLeft,
@@ -1302,7 +1346,11 @@ class _SelectedContactMapCard extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.auto_awesome_outlined, size: 15),
-                  label: const Text('Fetch Google Maps Link'),
+                  label: Text(
+                    contact.mapUrl.isEmpty
+                        ? 'Verify Exact Pin & Google Maps Link'
+                        : 'Verify Exact Pin',
+                  ),
                 ),
               ),
             ],
@@ -1452,6 +1500,12 @@ class _MapListContactTile extends StatelessWidget {
                     icon: Icons.gps_off_rounded,
                     label: 'No GPS coordinates',
                     color: AppColors.textMuted,
+                  )
+                else if (!contact.isExactLocation)
+                  const _TagPill(
+                    icon: Icons.gps_not_fixed_rounded,
+                    label: 'Approx. Location',
+                    color: AppColors.amberGold,
                   ),
               ],
             ),

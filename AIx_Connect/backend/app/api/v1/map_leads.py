@@ -16,7 +16,13 @@ from app.models.contact import serialize_contact_document
 from app.schemas.auth import UserResponse
 from app.schemas.scan_card import ScannedContactResponse
 from app.services.location_migration import enrich_contacts_locations, enrich_single_contact
-from app.services.location_service import extract_plot_and_area, geocode_with_nominatim
+from app.services.location_service import (
+    extract_plot_and_area,
+    geocode_with_nominatim,
+    geocode_with_nominatim_detailed,
+)
+
+_DEFAULT_MAP_NOMINATIM = geocode_with_nominatim
 
 router = APIRouter(tags=["Map & Area Leads"])
 
@@ -190,11 +196,25 @@ async def get_map_contacts(
         )
         if not (address or extracted_area):
             continue
-        coords = await geocode_with_nominatim(
-            address=address,
-            area=extracted_area,
-            company=company,
-        )
+
+        if geocode_with_nominatim is not _DEFAULT_MAP_NOMINATIM:
+            raw_coords = await geocode_with_nominatim(
+                address=address,
+                area=extracted_area,
+                company=company,
+            )
+            hit = (
+                (raw_coords[0], raw_coords[1], "street", "nominatim")
+                if raw_coords is not None
+                else None
+            )
+        else:
+            hit = await geocode_with_nominatim_detailed(
+                address=address,
+                area=extracted_area,
+                company=company,
+            )
+
         auto_geocoded += 1
         updates: Dict[str, Any] = {}
         if extracted_area and not doc.get("area"):
@@ -203,11 +223,16 @@ async def get_map_contacts(
         if extracted_plot and not doc.get("plot_no"):
             doc["plot_no"] = extracted_plot
             updates["plot_no"] = extracted_plot
-        if coords is not None:
-            doc["latitude"] = coords[0]
-            doc["longitude"] = coords[1]
-            updates["latitude"] = coords[0]
-            updates["longitude"] = coords[1]
+        if hit is not None:
+            lat_val, lng_val, prec_val, src_val = hit
+            doc["latitude"] = lat_val
+            doc["longitude"] = lng_val
+            doc["location_precision"] = prec_val
+            doc["location_source"] = src_val
+            updates["latitude"] = lat_val
+            updates["longitude"] = lng_val
+            updates["location_precision"] = prec_val
+            updates["location_source"] = src_val
         if updates:
             updates["updated_at"] = datetime.now(timezone.utc)
             await db["contacts"].update_one({"_id": doc["_id"]}, {"$set": updates})
@@ -298,6 +323,7 @@ async def enrich_all_map_contacts(
 async def locate_single_contact(
     contact_id: str,
     run_playwright: bool = Query(default=True),
+    force: bool = Query(default=True),
     session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> MapContactItem:
@@ -316,6 +342,7 @@ async def locate_single_contact(
         user_id=current_user.id,
         run_nominatim=True,
         run_playwright=run_playwright,
+        force=force,
     )
     if doc is None:
         raise HTTPException(

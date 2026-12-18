@@ -39,7 +39,12 @@ class Settings(BaseSettings):
     # Location & Map Enrichment Pipeline
     NOMINATIM_USER_AGENT: str = "AIxConnect/1.0 (https://aix-connect-app-rg.onrender.com)"
     NOMINATIM_TIMEOUT_SECONDS: float = 6.0
+    ARCGIS_GEOCODER_ENABLED: bool = True
+    PHOTON_GEOCODER_ENABLED: bool = True
     PLAYWRIGHT_LOCATION_ENABLED: bool = True
+    PLAYWRIGHT_GOOGLE_MAPS_ENABLED: bool = True
+    PLAYWRIGHT_GEMINI_ENABLED: bool = True
+    PLAYWRIGHT_GEMINI_REQUIRE_AUTH: bool = True
     PLAYWRIGHT_GEMINI_HEADLESS: bool = True
     PLAYWRIGHT_STORAGE_STATE_PATH: str = ""
     PLAYWRIGHT_TIMEOUT_SECONDS: int = 35

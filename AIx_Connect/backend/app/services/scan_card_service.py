@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Set
+from typing import Optional, Set, Tuple
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -10,6 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app.core.config import get_settings
 from app.models.contact import new_contact_document, serialize_contact_document
 from app.schemas.scan_card import (
     ScannedContactCreate,
@@ -17,10 +18,16 @@ from app.schemas.scan_card import (
     ScannedContactUpdate,
 )
 from app.services.location_migration import enrich_single_contact
-from app.services.location_service import extract_plot_and_area, geocode_with_nominatim
+from app.services.location_service import (
+    extract_plot_and_area,
+    fetch_location_via_playwright_gemini,
+    geocode_with_nominatim,
+    geocode_with_nominatim_detailed,
+)
 
 logger = logging.getLogger("aix_connect.scan_card_service")
 _background_tasks: Set[asyncio.Task[object]] = set()
+_DEFAULT_GEOCODE_WITH_NOMINATIM = geocode_with_nominatim
 
 
 async def cancel_background_enrichment_tasks() -> None:
@@ -67,6 +74,116 @@ class ScanCardService:
         except RuntimeError:
             pass
 
+    @staticmethod
+    async def _resolve_http_location(
+        *,
+        address: str,
+        area: str,
+        company: str,
+    ) -> Optional[Tuple[float, float, str, str]]:
+        if geocode_with_nominatim is not _DEFAULT_GEOCODE_WITH_NOMINATIM:
+            coords = await geocode_with_nominatim(
+                address=address,
+                area=area,
+                company=company,
+            )
+            if coords is None:
+                return None
+            return coords[0], coords[1], "street", "nominatim"
+        return await geocode_with_nominatim_detailed(
+            address=address,
+            area=area,
+            company=company,
+        )
+
+    async def _resolve_save_location_fields(
+        self,
+        *,
+        full_name: str,
+        company: str,
+        designation: str,
+        website: str,
+        phone_numbers: list[str],
+        address: str,
+        raw_area: str,
+        raw_plot_no: str,
+        raw_latitude: Optional[float],
+        raw_longitude: Optional[float],
+        raw_map_url: str,
+    ) -> Tuple[str, str, Optional[float], Optional[float], str, str, str, bool]:
+        area, plot_no = extract_plot_and_area(
+            address=address,
+            existing_area=raw_area,
+            existing_plot_no=raw_plot_no,
+        )
+        latitude = raw_latitude
+        longitude = raw_longitude
+        map_url = raw_map_url.strip()
+        location_precision = ""
+        location_source = ""
+        playwright_attempted = False
+
+        if latitude is not None and longitude is not None:
+            location_precision = "exact"
+            location_source = "manual"
+        elif address or area or company:
+            http_hit = await self._resolve_http_location(
+                address=address,
+                area=area,
+                company=company,
+            )
+            if http_hit is not None:
+                latitude, longitude, location_precision, location_source = http_hit
+
+        settings = get_settings()
+        need_exact = latitude is None or longitude is None or location_precision != "exact"
+        if (
+            settings.PLAYWRIGHT_LOCATION_ENABLED
+            and (need_exact or not map_url)
+            and (address or area)
+        ):
+            try:
+                pw_url, pw_coords = await asyncio.wait_for(
+                    fetch_location_via_playwright_gemini(
+                        {
+                            "full_name": full_name,
+                            "company": company,
+                            "designation": designation,
+                            "website": website,
+                            "phone_numbers": phone_numbers,
+                            "address": address,
+                            "area": area,
+                            "plot_no": plot_no,
+                        },
+                        need_coords=need_exact,
+                    ),
+                    timeout=12.0,
+                )
+                playwright_attempted = True
+                if pw_url and not map_url:
+                    map_url = pw_url
+                if pw_coords is not None and need_exact:
+                    latitude, longitude = pw_coords
+                    location_precision = "exact"
+                    location_source = "google_maps_playwright"
+            except asyncio.TimeoutError:
+                logger.info(
+                    "Inline Playwright lookup exceeded 12s; finishing enrichment in background."
+                )
+            except Exception as exc:
+                logger.warning("Inline Playwright lookup skipped: %s", exc)
+
+        return (
+            area,
+            plot_no,
+            latitude,
+            longitude,
+            map_url,
+            location_precision,
+            location_source,
+            playwright_attempted,
+        )
+
     async def save_contact(
         self,
         user_id: str,
@@ -84,21 +201,28 @@ class ScanCardService:
             if existing is not None:
                 return ScannedContactResponse(**serialize_contact_document(existing))
 
-        area, plot_no = extract_plot_and_area(
+        (
+            area,
+            plot_no,
+            latitude,
+            longitude,
+            map_url,
+            location_precision,
+            location_source,
+            playwright_attempted,
+        ) = await self._resolve_save_location_fields(
+            full_name=payload.full_name,
+            company=payload.company,
+            designation=payload.designation,
+            website=payload.website,
+            phone_numbers=payload.phone_numbers,
             address=payload.address,
-            existing_area=payload.area,
-            existing_plot_no=payload.plot_no,
+            raw_area=payload.area,
+            raw_plot_no=payload.plot_no,
+            raw_latitude=payload.latitude,
+            raw_longitude=payload.longitude,
+            raw_map_url=payload.map_url,
         )
-        latitude = payload.latitude
-        longitude = payload.longitude
-        if (latitude is None or longitude is None) and (payload.address or area):
-            coords = await geocode_with_nominatim(
-                address=payload.address,
-                area=area,
-                company=payload.company,
-            )
-            if coords is not None:
-                latitude, longitude = coords
 
         doc = new_contact_document(
             user_id=user_id,
@@ -114,7 +238,9 @@ class ScanCardService:
             plot_no=plot_no,
             latitude=latitude,
             longitude=longitude,
-            map_url=payload.map_url,
+            map_url=map_url,
+            location_precision=location_precision,
+            location_source=location_source,
             raw_front_text=payload.raw_front_text,
             raw_back_text=payload.raw_back_text,
             is_scanned_card=is_scanned_card,
@@ -138,13 +264,19 @@ class ScanCardService:
             raise
 
         doc["_id"] = result.inserted_id
-        if (not payload.map_url or latitude is None or longitude is None) and (
-            payload.address or payload.company
+        still_needs_upgrade = (
+            not map_url
+            or latitude is None
+            or longitude is None
+            or location_precision != "exact"
+        )
+        if not playwright_attempted and still_needs_upgrade and (
+            payload.address or area
         ):
             self._schedule_playwright_enrichment(
                 contact_id=result.inserted_id,
                 user_id=user_id,
-                need_coords=(latitude is None or longitude is None),
+                need_coords=(latitude is None or longitude is None or location_precision != "exact"),
             )
         return ScannedContactResponse(**serialize_contact_document(doc))
 
@@ -169,21 +301,28 @@ class ScanCardService:
         payload: ScannedContactUpdate,
     ) -> ScannedContactResponse:
         object_id = self._parse_object_id(contact_id)
-        area, plot_no = extract_plot_and_area(
+        (
+            area,
+            plot_no,
+            latitude,
+            longitude,
+            map_url,
+            location_precision,
+            location_source,
+            playwright_attempted,
+        ) = await self._resolve_save_location_fields(
+            full_name=payload.full_name,
+            company=payload.company,
+            designation=payload.designation,
+            website=payload.website,
+            phone_numbers=payload.phone_numbers,
             address=payload.address,
-            existing_area=payload.area,
-            existing_plot_no=payload.plot_no,
+            raw_area=payload.area,
+            raw_plot_no=payload.plot_no,
+            raw_latitude=payload.latitude,
+            raw_longitude=payload.longitude,
+            raw_map_url=payload.map_url,
         )
-        latitude = payload.latitude
-        longitude = payload.longitude
-        if (latitude is None or longitude is None) and (payload.address or area):
-            coords = await geocode_with_nominatim(
-                address=payload.address,
-                area=area,
-                company=payload.company,
-            )
-            if coords is not None:
-                latitude, longitude = coords
 
         updated = await self.contacts.find_one_and_update(
             {"_id": object_id, "user_id": user_id},
@@ -201,7 +340,9 @@ class ScanCardService:
                     "plot_no": plot_no,
                     "latitude": latitude,
                     "longitude": longitude,
-                    "map_url": payload.map_url.strip(),
+                    "map_url": map_url,
+                    "location_precision": location_precision,
+                    "location_source": location_source,
                     "updated_at": datetime.now(timezone.utc),
                 }
             },
@@ -212,13 +353,19 @@ class ScanCardService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Scanned contact not found.",
             )
-        if (not payload.map_url or latitude is None or longitude is None) and (
-            payload.address or payload.company
+        still_needs_upgrade = (
+            not map_url
+            or latitude is None
+            or longitude is None
+            or location_precision != "exact"
+        )
+        if not playwright_attempted and still_needs_upgrade and (
+            payload.address or area
         ):
             self._schedule_playwright_enrichment(
                 contact_id=object_id,
                 user_id=user_id,
-                need_coords=(latitude is None or longitude is None),
+                need_coords=(latitude is None or longitude is None or location_precision != "exact"),
             )
         return ScannedContactResponse(**serialize_contact_document(updated))
 

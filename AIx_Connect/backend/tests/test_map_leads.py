@@ -58,6 +58,13 @@ def test_extract_google_maps_url_and_coords() -> None:
     coords = location_service.extract_coords_from_text(sample_text)
     assert coords == (23.01234, 72.52345)
 
+    # Prefer exact !3d!4d pin coordinates over camera center @lat,lng in Google Maps URLs
+    place_url = (
+        "https://www.google.com/maps/place/Indraprastha+Corporate/"
+        "@23.0127608,72.5119428,17z/data=!3m1!4b1!8m2!3d23.0127638!4d72.5119773"
+    )
+    assert location_service.extract_coords_from_text(place_url) == (23.0127638, 72.5119773)
+
 
 @pytest.mark.asyncio
 async def test_resolve_contact_location_uses_playwright_fallback_when_nominatim_fails(
@@ -75,7 +82,7 @@ async def test_resolve_contact_location_uses_playwright_fallback_when_nominatim_
             (23.015, 72.515),
         )
 
-    monkeypatch.setattr(location_service, "geocode_with_nominatim", _fake_nominatim)
+    monkeypatch.setattr(location_service, "geocode_with_nominatim_detailed", _fake_nominatim)
     monkeypatch.setattr(
         location_service,
         "fetch_location_via_playwright_gemini",
@@ -92,7 +99,48 @@ async def test_resolve_contact_location_uses_playwright_fallback_when_nominatim_
     assert resolved["area"] == "Vatva GIDC, Ahmedabad"
     assert resolved["latitude"] == 23.015
     assert resolved["longitude"] == 72.515
+    assert resolved["location_precision"] == "exact"
     assert resolved["map_url"].startswith("https://www.google.com/maps/")
+
+
+@pytest.mark.asyncio
+async def test_resolve_contact_location_upgrades_coarse_street_coords(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _coarse_http(*args: Any, **kwargs: Any) -> tuple[float, float, str, str]:
+        # Simulate Nominatim hitting only the road centroid (~1 km away)
+        return (23.0020112, 72.5026919, "street", "nominatim")
+
+    async def _exact_playwright(
+        contact: Dict[str, Any], *, need_coords: bool = True
+    ) -> tuple[str, tuple[float, float]]:
+        assert need_coords is True
+        return (
+            "https://www.google.com/maps/place/Indraprastha+Corporate/@23.0127608,72.5119428,17z/data=!8m2!3d23.0127638!4d72.5119773",
+            (23.0127638, 72.5119773),
+        )
+
+    monkeypatch.setattr(location_service, "geocode_with_nominatim_detailed", _coarse_http)
+    monkeypatch.setattr(
+        location_service,
+        "fetch_location_via_playwright_gemini",
+        _exact_playwright,
+    )
+
+    resolved = await location_service.resolve_contact_location(
+        {
+            "company": "RG Tech World",
+            "address": "Indraprastha Corporate, 706, Corporate Rd, Prahlad Nagar, Ahmedabad 380015",
+            "latitude": 23.0020112,
+            "longitude": 72.5026919,
+            "location_precision": "street",
+        }
+    )
+    assert resolved["latitude"] == 23.0127638
+    assert resolved["longitude"] == 72.5119773
+    assert resolved["location_precision"] == "exact"
+    assert resolved["location_source"] == "google_maps_playwright"
+    assert "Indraprastha+Corporate" in resolved["map_url"]
 
 
 @pytest.mark.asyncio

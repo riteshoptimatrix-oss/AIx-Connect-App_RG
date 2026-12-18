@@ -164,6 +164,9 @@ class MapProvider extends ChangeNotifier {
   int get unresolvedCount =>
       filteredContacts.where((c) => !c.hasCoordinates).length;
 
+  int get impreciseCount =>
+      filteredContacts.where((c) => c.needsPrecisionUpgrade).length;
+
   /// Exact spherical Haversine distance in kilometers using Earth mean radius.
   static double haversineKm(LatLng from, LatLng to) {
     final lat1 = from.latitude * math.pi / 180.0;

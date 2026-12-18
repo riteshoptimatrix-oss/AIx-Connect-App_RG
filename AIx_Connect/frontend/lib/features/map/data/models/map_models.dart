@@ -43,6 +43,8 @@ class MapContact {
     this.latitude,
     this.longitude,
     this.mapUrl = '',
+    this.locationPrecision = '',
+    this.locationSource = '',
     this.distanceKm,
     this.isScannedCard = true,
   });
@@ -62,10 +64,18 @@ class MapContact {
   final double? latitude;
   final double? longitude;
   final String mapUrl;
+  final String locationPrecision;
+  final String locationSource;
   final double? distanceKm;
   final bool isScannedCard;
 
   bool get hasCoordinates => latitude != null && longitude != null;
+
+  bool get isExactLocation => locationPrecision == 'exact';
+
+  bool get needsPrecisionUpgrade =>
+      (address.isNotEmpty || area.isNotEmpty) &&
+      (!hasCoordinates || !isExactLocation || mapUrl.isEmpty);
 
   LatLng? get latLng =>
       hasCoordinates ? LatLng(latitude!, longitude!) : null;
@@ -97,6 +107,8 @@ class MapContact {
       latitude: latitude,
       longitude: longitude,
       mapUrl: mapUrl,
+      locationPrecision: locationPrecision,
+      locationSource: locationSource,
       distanceKm: distanceKm ?? this.distanceKm,
       isScannedCard: isScannedCard,
     );
@@ -128,6 +140,8 @@ class MapContact {
       latitude: rawLat is num ? rawLat.toDouble() : null,
       longitude: rawLng is num ? rawLng.toDouble() : null,
       mapUrl: (json['map_url'] ?? '').toString(),
+      locationPrecision: (json['location_precision'] ?? '').toString(),
+      locationSource: (json['location_source'] ?? '').toString(),
       distanceKm: rawDist is num ? rawDist.toDouble() : null,
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
     );
