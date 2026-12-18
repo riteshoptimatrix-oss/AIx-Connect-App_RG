@@ -400,6 +400,9 @@ def parse_business_card_lines(
         if line not in other_parts:
             other_parts.append(line)
 
+    if not full_name and company:
+        full_name = company
+
     return ScanCardExtractResponse(
         full_name=full_name,
         company=company,

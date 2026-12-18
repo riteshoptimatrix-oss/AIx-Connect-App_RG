@@ -93,9 +93,14 @@ async def parse_with_gemini_api(
                 if not isinstance(phones, list):
                     phones = []
 
+                resolved_company = str(parsed.get("company") or "").strip()
+                resolved_full_name = (
+                    str(parsed.get("full_name") or "").strip() or resolved_company
+                )
+
                 return ScanCardExtractResponse(
-                    full_name=str(parsed.get("full_name") or "").strip(),
-                    company=str(parsed.get("company") or "").strip(),
+                    full_name=resolved_full_name,
+                    company=resolved_company,
                     designation=str(parsed.get("designation") or "").strip(),
                     phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
                     email=str(parsed.get("email") or "").strip().lower(),
