@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -270,6 +271,10 @@ async def fetch_location_via_playwright_gemini(
 
     if not (contact.get("address") or contact.get("company")):
         return "", None
+
+    local_browsers = Path(__file__).resolve().parents[2] / ".playwright"
+    if local_browsers.exists():
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(local_browsers))
 
     try:
         from playwright.async_api import async_playwright

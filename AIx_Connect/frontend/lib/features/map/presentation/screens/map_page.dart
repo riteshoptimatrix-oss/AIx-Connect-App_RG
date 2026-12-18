@@ -18,10 +18,12 @@ class MapPage extends StatefulWidget {
     super.key,
     this.initialAreaFilter,
     this.tileProvider,
+    this.isActive = true,
   });
 
   final String? initialAreaFilter;
   final TileProvider? tileProvider;
+  final bool isActive;
 
   @override
   State<MapPage> createState() => _MapPageState();
@@ -34,17 +36,21 @@ class _MapPageState extends State<MapPage> {
   LatLng? _lastAutoCenteredUserPos;
   bool _hasAutoFittedPins = false;
 
+  bool _lastAppliedActive = false;
+  bool _mapReady = false;
+
   @override
   void initState() {
     super.initState();
     _lastAppliedInitialFilter = widget.initialAreaFilter;
+    _lastAppliedActive = widget.isActive;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final provider = context.read<MapProvider>();
       await provider.initialize(
         initialAreaFilter: widget.initialAreaFilter,
       );
-      if (mounted) {
+      if (mounted && widget.isActive) {
         _syncCameraAfterLoad(provider);
       }
     });
@@ -62,6 +68,19 @@ class _MapPageState extends State<MapPage> {
             .setAreaFilterExplicit(widget.initialAreaFilter);
       });
     }
+    if (widget.isActive && !_lastAppliedActive) {
+      _lastAppliedActive = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final provider = context.read<MapProvider>();
+        await provider.loadMapContacts(force: true);
+        if (mounted && widget.isActive) {
+          _fitPinsAndUser(provider);
+        }
+      });
+    } else if (!widget.isActive) {
+      _lastAppliedActive = false;
+    }
   }
 
   @override
@@ -72,7 +91,9 @@ class _MapPageState extends State<MapPage> {
   }
 
   void _syncCameraAfterLoad(MapProvider provider) {
-    if (provider.viewMode != MapViewMode.map) return;
+    if (!widget.isActive || !_mapReady || provider.viewMode != MapViewMode.map) {
+      return;
+    }
     final userPos = provider.userPosition;
     final pins = provider.mapPinContacts;
 
@@ -95,6 +116,7 @@ class _MapPageState extends State<MapPage> {
   }
 
   void _fitPinsAndUser(MapProvider provider) {
+    if (!widget.isActive || !_mapReady) return;
     final points = <LatLng>[
       if (provider.userPosition != null) provider.userPosition!,
       ...provider.mapPinContacts.map((c) => c.latLng!),
@@ -107,7 +129,7 @@ class _MapPageState extends State<MapPage> {
         _mapController.fitCamera(
           CameraFit.coordinates(
             coordinates: points,
-            padding: const EdgeInsets.all(48),
+            padding: const EdgeInsets.all(56),
             maxZoom: 14.5,
           ),
         );
@@ -338,6 +360,12 @@ class _MapPageState extends State<MapPage> {
           options: MapOptions(
             initialCenter: center,
             initialZoom: userPos != null ? 11.8 : 11.0,
+            onMapReady: () {
+              _mapReady = true;
+              if (mounted) {
+                _syncCameraAfterLoad(context.read<MapProvider>());
+              }
+            },
             onTap: (_, _) => provider.selectContact(null),
             onLongPress: (_, latLng) {
               provider.setManualUserLocation(latLng);

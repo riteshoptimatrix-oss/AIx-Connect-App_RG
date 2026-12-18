@@ -64,7 +64,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
         onNavigateToTab: _navigateToTab,
         onOpenMapWithFilter: _openMapWithFilter,
       ),
-      MapPage(initialAreaFilter: _mapAreaFilter),
+      MapPage(
+        initialAreaFilter: _mapAreaFilter,
+        isActive: _currentIndex == 1,
+      ),
       ScanCardPage(isActive: _currentIndex == 2),
       ContactsPage(onScanCardTap: () => _navigateToTab(2)),
       const ProfilePage(),
