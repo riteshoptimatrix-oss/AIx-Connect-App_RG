@@ -482,6 +482,20 @@ class AreaPlotSnapshotSection extends StatelessWidget {
                       color: AppColors.textPrimary,
                     ),
                   ),
+                  subtitle: area.plots.isNotEmpty
+                      ? Text(
+                          area.plots
+                              .take(3)
+                              .map((p) => '${p.plotNo} (${p.leadCount})')
+                              .join(' • '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        )
+                      : null,
                   trailing: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,

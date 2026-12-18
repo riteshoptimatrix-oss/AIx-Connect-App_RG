@@ -1,0 +1,184 @@
+import argparse
+import asyncio
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.database.mongodb import mongodb
+from app.services.location_service import extract_plot_and_area, resolve_contact_location
+
+logger = logging.getLogger("aix_connect.location_migration")
+
+
+async def migrate_contacts_schema(db: AsyncIOMotorDatabase) -> int:
+    """
+    Backfill missing optional location fields (area, plot_no, latitude,
+    longitude, map_url) on existing contact documents and auto-extract
+    area/plot_no from address when unset.
+    """
+    contacts = db["contacts"]
+    query = {
+        "$or": [
+            {"area": {"$exists": False}},
+            {"plot_no": {"$exists": False}},
+            {"latitude": {"$exists": False}},
+            {"longitude": {"$exists": False}},
+            {"map_url": {"$exists": False}},
+            {"area": ""},
+            {"plot_no": ""},
+        ]
+    }
+    updated_count = 0
+    cursor = contacts.find(query)
+    async for doc in cursor:
+        address = str(doc.get("address") or "")
+        existing_area = str(doc.get("area") or "")
+        existing_plot = str(doc.get("plot_no") or "")
+        area, plot_no = extract_plot_and_area(
+            address=address,
+            existing_area=existing_area,
+            existing_plot_no=existing_plot,
+        )
+
+        updates: Dict[str, Any] = {}
+        if "area" not in doc or (not existing_area and area):
+            updates["area"] = area
+        if "plot_no" not in doc or (not existing_plot and plot_no):
+            updates["plot_no"] = plot_no
+        if "latitude" not in doc:
+            updates["latitude"] = None
+        if "longitude" not in doc:
+            updates["longitude"] = None
+        if "map_url" not in doc:
+            updates["map_url"] = ""
+
+        if updates:
+            updates["updated_at"] = datetime.now(timezone.utc)
+            await contacts.update_one({"_id": doc["_id"]}, {"$set": updates})
+            updated_count += 1
+
+    if updated_count:
+        logger.info("Migrated location schema fields on %d contact(s).", updated_count)
+    return updated_count
+
+
+async def enrich_single_contact(
+    db: AsyncIOMotorDatabase,
+    *,
+    contact_id: Any,
+    user_id: str,
+    run_nominatim: bool = True,
+    run_playwright: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """Resolve and persist location fields for a single contact document."""
+    contacts = db["contacts"]
+    doc = await contacts.find_one({"_id": contact_id, "user_id": user_id})
+    if doc is None:
+        return None
+
+    resolved = await resolve_contact_location(
+        doc,
+        run_nominatim=run_nominatim,
+        run_playwright=run_playwright,
+    )
+    updates: Dict[str, Any] = {}
+    if resolved["area"] and resolved["area"] != (doc.get("area") or ""):
+        updates["area"] = resolved["area"]
+    if resolved["plot_no"] and resolved["plot_no"] != (doc.get("plot_no") or ""):
+        updates["plot_no"] = resolved["plot_no"]
+    if resolved["latitude"] is not None and resolved["longitude"] is not None:
+        updates["latitude"] = resolved["latitude"]
+        updates["longitude"] = resolved["longitude"]
+    if resolved["map_url"] and resolved["map_url"] != (doc.get("map_url") or ""):
+        updates["map_url"] = resolved["map_url"]
+
+    if updates:
+        updates["updated_at"] = datetime.now(timezone.utc)
+        doc = await contacts.find_one_and_update(
+            {"_id": contact_id, "user_id": user_id},
+            {"$set": updates},
+            return_document=True,
+        )
+    return doc
+
+
+async def enrich_contacts_locations(
+    db: AsyncIOMotorDatabase,
+    *,
+    user_id: Optional[str] = None,
+    run_nominatim: bool = True,
+    run_playwright: bool = False,
+    limit: int = 100,
+) -> int:
+    """Resolve missing coordinates and map_url across existing contacts."""
+    contacts = db["contacts"]
+    query: Dict[str, Any] = {
+        "$or": [
+            {"latitude": None},
+            {"longitude": None},
+            {"map_url": ""},
+            {"map_url": {"$exists": False}},
+        ]
+    }
+    if user_id:
+        query["user_id"] = user_id
+    enriched_count = 0
+    cursor = contacts.find(query).limit(limit)
+    async for doc in cursor:
+        resolved = await resolve_contact_location(
+            doc,
+            run_nominatim=run_nominatim,
+            run_playwright=run_playwright,
+        )
+        updates: Dict[str, Any] = {}
+        if resolved["area"] and not doc.get("area"):
+            updates["area"] = resolved["area"]
+        if resolved["plot_no"] and not doc.get("plot_no"):
+            updates["plot_no"] = resolved["plot_no"]
+        if resolved["latitude"] is not None and resolved["longitude"] is not None:
+            if doc.get("latitude") is None or doc.get("longitude") is None:
+                updates["latitude"] = resolved["latitude"]
+                updates["longitude"] = resolved["longitude"]
+        if resolved["map_url"] and not doc.get("map_url"):
+            updates["map_url"] = resolved["map_url"]
+
+        if updates:
+            updates["updated_at"] = datetime.now(timezone.utc)
+            await contacts.update_one({"_id": doc["_id"]}, {"$set": updates})
+            enriched_count += 1
+    return enriched_count
+
+
+async def _run_cli(geocode: bool, playwright: bool, limit: int) -> None:
+    await mongodb.connect()
+    try:
+        db = mongodb.get_database()
+        migrated = await migrate_contacts_schema(db)
+        print(f"Schema fields migrated on {migrated} contact(s).")
+        if geocode or playwright:
+            enriched = await enrich_contacts_locations(
+                db,
+                run_nominatim=geocode,
+                run_playwright=playwright,
+                limit=limit,
+            )
+            print(f"Location coordinates/map_url enriched on {enriched} contact(s).")
+    finally:
+        await mongodb.disconnect()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Migrate existing contacts with area, plot_no, latitude, longitude, and map_url."
+    )
+    parser.add_argument("--geocode", action="store_true", help="Run Nominatim geocoding")
+    parser.add_argument(
+        "--playwright",
+        action="store_true",
+        help="Run Playwright gemini.google.com lookup for map_url and fallback coordinates",
+    )
+    parser.add_argument("--limit", type=int, default=100, help="Max contacts to enrich")
+    args = parser.parse_args()
+    asyncio.run(_run_cli(args.geocode, args.playwright, args.limit))

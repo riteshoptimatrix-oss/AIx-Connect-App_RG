@@ -62,6 +62,8 @@ class ScanCardRepository {
     required String website,
     required String address,
     required String otherInfo,
+    String area = '',
+    String plotNo = '',
     required String rawFrontText,
     required String rawBackText,
     String? clientRequestId,
@@ -78,6 +80,8 @@ class ScanCardRepository {
         'website': website.trim(),
         'address': address.trim(),
         'other_info': otherInfo.trim(),
+        'area': area.trim(),
+        'plot_no': plotNo.trim(),
         'raw_front_text': rawFrontText,
         'raw_back_text': rawBackText,
         'client_request_id': ?clientRequestId,
@@ -96,6 +100,8 @@ class ScanCardRepository {
     required String website,
     required String address,
     required String otherInfo,
+    String area = '',
+    String plotNo = '',
   }) async {
     final encodedId = Uri.encodeComponent(contactId);
     final json = await apiClient.put(
@@ -110,6 +116,8 @@ class ScanCardRepository {
         'website': website.trim(),
         'address': address.trim(),
         'other_info': otherInfo.trim(),
+        'area': area.trim(),
+        'plot_no': plotNo.trim(),
       },
     );
     return SavedScannedContact.fromJson(json);

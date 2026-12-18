@@ -154,19 +154,48 @@ class RecentContactItem {
   }
 }
 
+class AreaPlotItem {
+  const AreaPlotItem({
+    required this.plotNo,
+    required this.leadCount,
+  });
+
+  final String plotNo;
+  final int leadCount;
+
+  factory AreaPlotItem.fromJson(Map<String, dynamic> json) {
+    return AreaPlotItem(
+      plotNo: (json['plot_no'] ?? '').toString(),
+      leadCount: (json['lead_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class AreaLeadSnapshot {
   const AreaLeadSnapshot({
     required this.areaName,
     required this.leadCount,
+    this.plots = const [],
   });
 
   final String areaName;
   final int leadCount;
+  final List<AreaPlotItem> plots;
 
   factory AreaLeadSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawPlots = json['plots'];
+    final plots = rawPlots is List
+        ? rawPlots
+            .whereType<Map<String, dynamic>>()
+            .map(AreaPlotItem.fromJson)
+            .where((p) => p.plotNo.isNotEmpty)
+            .toList()
+        : const <AreaPlotItem>[];
+
     return AreaLeadSnapshot(
       areaName: (json['area_name'] ?? '').toString(),
       leadCount: (json['lead_count'] as num?)?.toInt() ?? 0,
+      plots: plots,
     );
   }
 }

@@ -14,6 +14,11 @@ def new_contact_document(
     website: str = "",
     address: str = "",
     other_info: str = "",
+    area: str = "",
+    plot_no: str = "",
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    map_url: str = "",
     raw_front_text: str = "",
     raw_back_text: str = "",
     client_request_id: Optional[str] = None,
@@ -30,6 +35,11 @@ def new_contact_document(
         "website": website.strip(),
         "address": address.strip(),
         "other_info": other_info.strip(),
+        "area": area.strip(),
+        "plot_no": plot_no.strip(),
+        "latitude": latitude,
+        "longitude": longitude,
+        "map_url": map_url.strip(),
         "raw_front_text": raw_front_text.strip(),
         "raw_back_text": raw_back_text.strip(),
         "is_scanned_card": True,
@@ -42,6 +52,8 @@ def new_contact_document(
 def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
     """Convert a MongoDB contact document into an API-safe dictionary."""
     contact_id = doc["_id"]
+    raw_lat = doc.get("latitude")
+    raw_lng = doc.get("longitude")
     return {
         "id": str(contact_id) if isinstance(contact_id, ObjectId) else str(contact_id),
         "user_id": str(doc["user_id"]),
@@ -53,6 +65,11 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         "website": doc.get("website", ""),
         "address": doc.get("address", ""),
         "other_info": doc.get("other_info", ""),
+        "area": doc.get("area") or "",
+        "plot_no": doc.get("plot_no") or "",
+        "latitude": float(raw_lat) if isinstance(raw_lat, (int, float)) else None,
+        "longitude": float(raw_lng) if isinstance(raw_lng, (int, float)) else None,
+        "map_url": doc.get("map_url") or "",
         "raw_front_text": doc.get("raw_front_text", ""),
         "raw_back_text": doc.get("raw_back_text", ""),
         "is_scanned_card": bool(doc.get("is_scanned_card", True)),

@@ -1,4 +1,7 @@
+import asyncio
+import logging
 from datetime import datetime, timezone
+from typing import Set
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -13,13 +16,56 @@ from app.schemas.scan_card import (
     ScannedContactResponse,
     ScannedContactUpdate,
 )
+from app.services.location_migration import enrich_single_contact
+from app.services.location_service import extract_plot_and_area, geocode_with_nominatim
+
+logger = logging.getLogger("aix_connect.scan_card_service")
+_background_tasks: Set[asyncio.Task[object]] = set()
+
+
+async def cancel_background_enrichment_tasks() -> None:
+    """Cancel any in-flight background Playwright/location tasks on shutdown."""
+    if not _background_tasks:
+        return
+    pending = list(_background_tasks)
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    _background_tasks.clear()
 
 
 class ScanCardService:
     """Manages persistence and retrieval of scanned business card contacts."""
 
     def __init__(self, db: AsyncIOMotorDatabase) -> None:
+        self.db = db
         self.contacts = db["contacts"]
+
+    def _schedule_playwright_enrichment(
+        self,
+        *,
+        contact_id: ObjectId,
+        user_id: str,
+        need_coords: bool,
+    ) -> None:
+        async def _runner() -> None:
+            try:
+                await enrich_single_contact(
+                    self.db,
+                    contact_id=contact_id,
+                    user_id=user_id,
+                    run_nominatim=need_coords,
+                    run_playwright=True,
+                )
+            except Exception as exc:
+                logger.warning("Background location enrichment failed: %s", exc)
+
+        try:
+            task = asyncio.create_task(_runner())
+            _background_tasks.add(task)
+            task.add_done_callback(_background_tasks.discard)
+        except RuntimeError:
+            pass
 
     async def save_contact(
         self,
@@ -36,6 +82,22 @@ class ScanCardService:
             if existing is not None:
                 return ScannedContactResponse(**serialize_contact_document(existing))
 
+        area, plot_no = extract_plot_and_area(
+            address=payload.address,
+            existing_area=payload.area,
+            existing_plot_no=payload.plot_no,
+        )
+        latitude = payload.latitude
+        longitude = payload.longitude
+        if (latitude is None or longitude is None) and (payload.address or area):
+            coords = await geocode_with_nominatim(
+                address=payload.address,
+                area=area,
+                company=payload.company,
+            )
+            if coords is not None:
+                latitude, longitude = coords
+
         doc = new_contact_document(
             user_id=user_id,
             full_name=payload.full_name,
@@ -46,6 +108,11 @@ class ScanCardService:
             website=payload.website,
             address=payload.address,
             other_info=payload.other_info,
+            area=area,
+            plot_no=plot_no,
+            latitude=latitude,
+            longitude=longitude,
+            map_url=payload.map_url,
             raw_front_text=payload.raw_front_text,
             raw_back_text=payload.raw_back_text,
             client_request_id=payload.client_request_id,
@@ -68,6 +135,14 @@ class ScanCardService:
             raise
 
         doc["_id"] = result.inserted_id
+        if (not payload.map_url or latitude is None or longitude is None) and (
+            payload.address or payload.company
+        ):
+            self._schedule_playwright_enrichment(
+                contact_id=result.inserted_id,
+                user_id=user_id,
+                need_coords=(latitude is None or longitude is None),
+            )
         return ScannedContactResponse(**serialize_contact_document(doc))
 
     async def get_contact(
@@ -91,6 +166,22 @@ class ScanCardService:
         payload: ScannedContactUpdate,
     ) -> ScannedContactResponse:
         object_id = self._parse_object_id(contact_id)
+        area, plot_no = extract_plot_and_area(
+            address=payload.address,
+            existing_area=payload.area,
+            existing_plot_no=payload.plot_no,
+        )
+        latitude = payload.latitude
+        longitude = payload.longitude
+        if (latitude is None or longitude is None) and (payload.address or area):
+            coords = await geocode_with_nominatim(
+                address=payload.address,
+                area=area,
+                company=payload.company,
+            )
+            if coords is not None:
+                latitude, longitude = coords
+
         updated = await self.contacts.find_one_and_update(
             {"_id": object_id, "user_id": user_id},
             {
@@ -103,6 +194,11 @@ class ScanCardService:
                     "website": payload.website.strip(),
                     "address": payload.address.strip(),
                     "other_info": payload.other_info.strip(),
+                    "area": area,
+                    "plot_no": plot_no,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "map_url": payload.map_url.strip(),
                     "updated_at": datetime.now(timezone.utc),
                 }
             },
@@ -112,6 +208,14 @@ class ScanCardService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Scanned contact not found.",
+            )
+        if (not payload.map_url or latitude is None or longitude is None) and (
+            payload.address or payload.company
+        ):
+            self._schedule_playwright_enrichment(
+                contact_id=object_id,
+                user_id=user_id,
+                need_coords=(latitude is None or longitude is None),
             )
         return ScannedContactResponse(**serialize_contact_document(updated))
 

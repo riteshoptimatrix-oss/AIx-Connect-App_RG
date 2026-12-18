@@ -11,6 +11,8 @@ import 'features/contacts/data/repositories/contacts_repository.dart';
 import 'features/contacts/presentation/providers/contacts_provider.dart';
 import 'features/dashboard/data/repositories/dashboard_repository.dart';
 import 'features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'features/map/data/repositories/map_repository.dart';
+import 'features/map/presentation/providers/map_provider.dart';
 import 'features/scan_card/data/repositories/scan_card_repository.dart';
 import 'features/scan_card/presentation/providers/scan_card_provider.dart';
 
@@ -21,12 +23,14 @@ class AixConnectApp extends StatelessWidget {
     this.dashboardProvider,
     this.scanCardProvider,
     this.contactsProvider,
+    this.mapProvider,
   });
 
   final AuthProvider? authProvider;
   final DashboardProvider? dashboardProvider;
   final ScanCardProvider? scanCardProvider;
   final ContactsProvider? contactsProvider;
+  final MapProvider? mapProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +68,13 @@ class AixConnectApp extends StatelessWidget {
               contactsProvider ??
               ContactsProvider(
                 repository: ContactsRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<MapProvider>(
+          create: (_) =>
+              mapProvider ??
+              MapProvider(
+                repository: MapRepository(apiClient: apiClient),
               ),
         ),
       ],

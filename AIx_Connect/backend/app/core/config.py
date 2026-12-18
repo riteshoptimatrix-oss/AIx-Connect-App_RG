@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3-flash-preview"
 
+    # Location & Map Enrichment Pipeline
+    NOMINATIM_USER_AGENT: str = "AIxConnect/1.0 (https://aix-connect-app-rg.onrender.com)"
+    NOMINATIM_TIMEOUT_SECONDS: float = 6.0
+    PLAYWRIGHT_LOCATION_ENABLED: bool = True
+    PLAYWRIGHT_GEMINI_HEADLESS: bool = True
+    PLAYWRIGHT_STORAGE_STATE_PATH: str = ""
+    PLAYWRIGHT_TIMEOUT_SECONDS: int = 35
+
     @field_validator("JWT_SECRET_KEY")
     @classmethod
     def validate_jwt_secret(cls, value: str) -> str:

@@ -1,0 +1,476 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../../../core/network/api_exception.dart';
+import '../../data/models/map_models.dart';
+import '../../data/repositories/map_repository.dart';
+
+typedef UserLocationFetcher = Future<UserLocationOutcome> Function();
+
+class MapProvider extends ChangeNotifier {
+  MapProvider({
+    required this.repository,
+    UserLocationFetcher? locationFetcher,
+  }) : _locationFetcher = locationFetcher ?? _defaultLocationFetcher;
+
+  static const double defaultRadiusKm = 7.0;
+  static const double earthMeanRadiusKm = 6371.0088;
+  static const LatLng fallbackMapCenter = LatLng(23.0225, 72.5714);
+
+  final MapRepository repository;
+  final UserLocationFetcher _locationFetcher;
+
+  List<MapContact> _allContacts = const [];
+  List<String> _availableAreas = const [];
+  List<String> _availablePlots = const [];
+
+  bool _isLoading = false;
+  bool _isEnriching = false;
+  bool _hasLoaded = false;
+  bool _sessionExpired = false;
+  String? _errorMessage;
+  String? _locatingContactId;
+
+  UserLocationStatus _locationStatus = UserLocationStatus.initial;
+  LatLng? _userPosition;
+  bool _isManualLocation = false;
+  String? _locationMessage;
+
+  String? _selectedArea;
+  String? _selectedPlot;
+  String _searchQuery = '';
+  bool _filterWithinRadius = false;
+
+  MapViewMode _viewMode = MapViewMode.map;
+  ListGroupingMode _listGroupingMode = ListGroupingMode.areaWise;
+  MapContact? _selectedContact;
+
+  bool get isLoading => _isLoading;
+  bool get isEnriching => _isEnriching;
+  bool get hasLoaded => _hasLoaded;
+  bool get sessionExpired => _sessionExpired;
+  String? get errorMessage => _errorMessage;
+  String? get locatingContactId => _locatingContactId;
+
+  UserLocationStatus get locationStatus => _locationStatus;
+  LatLng? get userPosition => _userPosition;
+  bool get isManualLocation => _isManualLocation;
+  String? get locationMessage => _locationMessage;
+
+  String? get selectedArea => _selectedArea;
+  String? get selectedPlot => _selectedPlot;
+  String get searchQuery => _searchQuery;
+  bool get filterWithinRadius => _filterWithinRadius;
+
+  MapViewMode get viewMode => _viewMode;
+  ListGroupingMode get listGroupingMode => _listGroupingMode;
+  MapContact? get selectedContact => _selectedContact;
+
+  List<String> get availableAreas => _availableAreas;
+
+  List<String> get availablePlots {
+    if (_selectedArea == null || _selectedArea!.isEmpty) {
+      return _availablePlots;
+    }
+    final areaLower = _selectedArea!.toLowerCase();
+    final set = <String>{};
+    for (final c in _allContacts) {
+      if (c.area.toLowerCase() == areaLower && c.plotNo.isNotEmpty) {
+        set.add(c.plotNo);
+      }
+    }
+    final sorted = set.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return sorted;
+  }
+
+  List<MapContact> get filteredContacts {
+    final areaLower = _selectedArea?.trim().toLowerCase() ?? '';
+    final plotLower = _selectedPlot?.trim().toLowerCase() ?? '';
+    final qLower = _searchQuery.trim().toLowerCase();
+
+    final result = _allContacts.where((c) {
+      if (areaLower.isNotEmpty &&
+          !c.area.toLowerCase().contains(areaLower) &&
+          !c.address.toLowerCase().contains(areaLower)) {
+        return false;
+      }
+      if (plotLower.isNotEmpty &&
+          !c.plotNo.toLowerCase().contains(plotLower) &&
+          !c.address.toLowerCase().contains(plotLower)) {
+        return false;
+      }
+      if (qLower.isNotEmpty) {
+        final haystack = [
+          c.fullName,
+          c.company,
+          c.designation,
+          c.address,
+          c.area,
+          c.plotNo,
+          c.email,
+          c.phoneNumbers.join(' '),
+        ].join(' ').toLowerCase();
+        if (!haystack.contains(qLower)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    if (_userPosition != null) {
+      result.sort((a, b) {
+        final da = distanceKmFor(a);
+        final db = distanceKmFor(b);
+        if (da == null && db == null) return 0;
+        if (da == null) return 1;
+        if (db == null) return -1;
+        return da.compareTo(db);
+      });
+    }
+    return result;
+  }
+
+  /// Contacts positioned on the map. By default displays all existing geocoded
+  /// contacts so none are hidden; when [filterWithinRadius] is enabled,
+  /// filters to only pins inside the 7 km circle.
+  List<MapContact> get mapPinContacts {
+    return filteredContacts.where((c) {
+      if (!c.hasCoordinates) return false;
+      if (_filterWithinRadius && _userPosition != null) {
+        return isWithinRadius(c);
+      }
+      return true;
+    }).toList();
+  }
+
+  int get withinRadiusCount {
+    if (_userPosition == null) return 0;
+    return filteredContacts.where((c) => c.hasCoordinates && isWithinRadius(c)).length;
+  }
+
+  bool isWithinRadius(MapContact contact) {
+    final dist = distanceKmFor(contact);
+    return dist != null && dist <= defaultRadiusKm;
+  }
+
+  /// Contacts displayed in List view (always includes contacts without
+  /// coordinates so nothing is lost).
+  List<MapContact> get listContacts => filteredContacts;
+
+  int get unresolvedCount =>
+      filteredContacts.where((c) => !c.hasCoordinates).length;
+
+  /// Exact spherical Haversine distance in kilometers using Earth mean radius.
+  static double haversineKm(LatLng from, LatLng to) {
+    final lat1 = from.latitude * math.pi / 180.0;
+    final lat2 = to.latitude * math.pi / 180.0;
+    final dLat = (to.latitude - from.latitude) * math.pi / 180.0;
+    final dLon = (to.longitude - from.longitude) * math.pi / 180.0;
+
+    final sinLat = math.sin(dLat / 2);
+    final sinLon = math.sin(dLon / 2);
+    final a = sinLat * sinLat +
+        math.cos(lat1) * math.cos(lat2) * sinLon * sinLon;
+    final c = 2 * math.asin(math.min(1.0, math.sqrt(a)));
+    return earthMeanRadiusKm * c;
+  }
+
+  /// Generates an exact geodesic circle polygon (in km) around [center]
+  /// so the rendered circle matches [haversineKm] accurately at all bearings.
+  static List<LatLng> buildGeodesicCircle(
+    LatLng center, {
+    double radiusKm = defaultRadiusKm,
+    int steps = 72,
+  }) {
+    final angularDist = radiusKm / earthMeanRadiusKm;
+    final lat1 = center.latitude * math.pi / 180.0;
+    final lon1 = center.longitude * math.pi / 180.0;
+    final points = <LatLng>[];
+
+    for (int i = 0; i < steps; i++) {
+      final bearing = (2 * math.pi * i) / steps;
+      final lat2 = math.asin(
+        math.sin(lat1) * math.cos(angularDist) +
+            math.cos(lat1) * math.sin(angularDist) * math.cos(bearing),
+      );
+      final lon2 = lon1 +
+          math.atan2(
+            math.sin(bearing) * math.sin(angularDist) * math.cos(lat1),
+            math.cos(angularDist) - math.sin(lat1) * math.sin(lat2),
+          );
+      points.add(LatLng(lat2 * 180.0 / math.pi, lon2 * 180.0 / math.pi));
+    }
+    return points;
+  }
+
+  double? distanceKmFor(MapContact contact) {
+    final pos = _userPosition;
+    final target = contact.latLng;
+    if (pos == null || target == null) return contact.distanceKm;
+    final km = haversineKm(pos, target);
+    return double.parse(km.toStringAsFixed(2));
+  }
+
+  LatLng get initialMapCenter {
+    if (_userPosition != null) return _userPosition!;
+    final pins = mapPinContacts;
+    if (pins.isNotEmpty && pins.first.latLng != null) {
+      return pins.first.latLng!;
+    }
+    return fallbackMapCenter;
+  }
+
+  Future<void> initialize({String? initialAreaFilter}) async {
+    if (initialAreaFilter != null && initialAreaFilter.trim().isNotEmpty) {
+      _selectedArea = initialAreaFilter.trim();
+      _selectedPlot = null;
+    }
+    await Future.wait([
+      detectUserLocation(),
+      loadMapContacts(force: !_hasLoaded),
+    ]);
+  }
+
+  Future<void> detectUserLocation() async {
+    _locationStatus = UserLocationStatus.loading;
+    _locationMessage = null;
+    _isManualLocation = false;
+    notifyListeners();
+
+    final outcome = await _locationFetcher();
+    _locationStatus = outcome.status;
+    _userPosition = outcome.position;
+    _locationMessage = outcome.message;
+    notifyListeners();
+  }
+
+  void setManualUserLocation(LatLng position) {
+    _userPosition = position;
+    _isManualLocation = true;
+    _locationStatus = UserLocationStatus.granted;
+    _locationMessage = null;
+    notifyListeners();
+  }
+
+  Future<void> loadMapContacts({bool force = false}) async {
+    if (_isLoading) return;
+    if (_hasLoaded && !force) return;
+
+    _isLoading = true;
+    _errorMessage = null;
+    _sessionExpired = false;
+    notifyListeners();
+
+    try {
+      final result = await repository.fetchMapContacts(
+        userLat: _userPosition?.latitude,
+        userLng: _userPosition?.longitude,
+      );
+      _allContacts = result.items;
+      _availableAreas = result.availableAreas;
+      _availablePlots = result.availablePlots;
+      _hasLoaded = true;
+
+      if (_selectedContact != null) {
+        final updated = _allContacts.where((c) => c.id == _selectedContact!.id);
+        _selectedContact = updated.isNotEmpty ? updated.first : null;
+      }
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        _sessionExpired = true;
+      }
+      _errorMessage = e.message;
+    } catch (_) {
+      _errorMessage = 'Unable to load map contacts right now.';
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<int> enrichMissingLocations({bool runPlaywright = false}) async {
+    if (_isEnriching) return 0;
+    _isEnriching = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final count = await repository.enrichMissingLocations(
+        runPlaywright: runPlaywright,
+      );
+      await loadMapContacts(force: true);
+      return count;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _errorMessage = e.message;
+      return 0;
+    } catch (_) {
+      _errorMessage = 'Could not resolve missing locations.';
+      return 0;
+    } finally {
+      _isEnriching = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> locateSingleContact(
+    String contactId, {
+    bool runPlaywright = true,
+  }) async {
+    _locatingContactId = contactId;
+    notifyListeners();
+    try {
+      final updated = await repository.locateContact(
+        contactId,
+        runPlaywright: runPlaywright,
+      );
+      _allContacts = _allContacts
+          .map((c) => c.id == updated.id ? updated : c)
+          .toList();
+      if (_selectedContact?.id == updated.id) {
+        _selectedContact = updated;
+      }
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _errorMessage = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _errorMessage = 'Unable to locate contact.';
+      notifyListeners();
+      return false;
+    } finally {
+      _locatingContactId = null;
+      notifyListeners();
+    }
+  }
+
+  void applyAreaFilter(String? area) {
+    final normalized = area?.trim();
+    if (_selectedArea == normalized) {
+      _selectedArea = null;
+    } else {
+      _selectedArea = (normalized == null || normalized.isEmpty) ? null : normalized;
+    }
+    _selectedPlot = null;
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void setAreaFilterExplicit(String? area) {
+    final normalized = area?.trim();
+    _selectedArea = (normalized == null || normalized.isEmpty) ? null : normalized;
+    _selectedPlot = null;
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void applyPlotFilter(String? plotNo) {
+    final normalized = plotNo?.trim();
+    if (_selectedPlot == normalized) {
+      _selectedPlot = null;
+    } else {
+      _selectedPlot = (normalized == null || normalized.isEmpty) ? null : normalized;
+    }
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void setSearchQuery(String query) {
+    _searchQuery = query;
+    notifyListeners();
+  }
+
+  void setFilterWithinRadius(bool value) {
+    _filterWithinRadius = value;
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void setViewMode(MapViewMode mode) {
+    if (_viewMode == mode) return;
+    _viewMode = mode;
+    notifyListeners();
+  }
+
+  void setListGroupingMode(ListGroupingMode mode) {
+    if (_listGroupingMode == mode) return;
+    _listGroupingMode = mode;
+    notifyListeners();
+  }
+
+  void selectContact(MapContact? contact) {
+    _selectedContact = contact;
+    notifyListeners();
+  }
+
+  void clearFilters() {
+    _selectedArea = null;
+    _selectedPlot = null;
+    _searchQuery = '';
+    _filterWithinRadius = false;
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  static Future<UserLocationOutcome> _defaultLocationFetcher() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        return const UserLocationOutcome(
+          status: UserLocationStatus.serviceDisabled,
+          message: 'Location services are turned off. Showing all saved map pins.',
+        );
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          return const UserLocationOutcome(
+            status: UserLocationStatus.denied,
+            message: 'Location permission denied. Grant permission to filter within 7 km.',
+          );
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        return const UserLocationOutcome(
+          status: UserLocationStatus.deniedForever,
+          message:
+              'Location permission is permanently denied. Enable it in Settings to see the 7 km radius.',
+        );
+      }
+
+      final LocationSettings settings = kIsWeb
+          ? WebSettings(
+              accuracy: LocationAccuracy.best,
+              maximumAge: Duration.zero,
+              timeLimit: const Duration(seconds: 15),
+            )
+          : const LocationSettings(
+              accuracy: LocationAccuracy.best,
+              timeLimit: Duration(seconds: 15),
+            );
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: settings,
+      );
+      return UserLocationOutcome(
+        status: UserLocationStatus.granted,
+        position: LatLng(pos.latitude, pos.longitude),
+      );
+    } catch (_) {
+      return const UserLocationOutcome(
+        status: UserLocationStatus.unavailable,
+        message: 'Could not determine GPS position. Long-press map to set your location.',
+      );
+    }
+  }
+}

@@ -1,0 +1,180 @@
+import 'package:latlong2/latlong.dart';
+
+enum MapViewMode { map, list }
+
+enum ListGroupingMode { areaWise, plotWise }
+
+enum UserLocationStatus {
+  initial,
+  loading,
+  granted,
+  serviceDisabled,
+  denied,
+  deniedForever,
+  unavailable,
+}
+
+class UserLocationOutcome {
+  const UserLocationOutcome({
+    required this.status,
+    this.position,
+    this.message,
+  });
+
+  final UserLocationStatus status;
+  final LatLng? position;
+  final String? message;
+}
+
+class MapContact {
+  const MapContact({
+    required this.id,
+    required this.userId,
+    required this.fullName,
+    this.company = '',
+    this.designation = '',
+    this.phoneNumbers = const [],
+    this.email = '',
+    this.website = '',
+    this.address = '',
+    this.otherInfo = '',
+    this.area = '',
+    this.plotNo = '',
+    this.latitude,
+    this.longitude,
+    this.mapUrl = '',
+    this.distanceKm,
+    this.isScannedCard = true,
+  });
+
+  final String id;
+  final String userId;
+  final String fullName;
+  final String company;
+  final String designation;
+  final List<String> phoneNumbers;
+  final String email;
+  final String website;
+  final String address;
+  final String otherInfo;
+  final String area;
+  final String plotNo;
+  final double? latitude;
+  final double? longitude;
+  final String mapUrl;
+  final double? distanceKm;
+  final bool isScannedCard;
+
+  bool get hasCoordinates => latitude != null && longitude != null;
+
+  LatLng? get latLng =>
+      hasCoordinates ? LatLng(latitude!, longitude!) : null;
+
+  String get primaryPhone =>
+      phoneNumbers.isNotEmpty ? phoneNumbers.first : '';
+
+  String get plotAndAreaLabel {
+    final parts = <String>[];
+    if (plotNo.isNotEmpty) parts.add(plotNo);
+    if (area.isNotEmpty) parts.add(area);
+    return parts.join(' • ');
+  }
+
+  MapContact copyWith({double? distanceKm}) {
+    return MapContact(
+      id: id,
+      userId: userId,
+      fullName: fullName,
+      company: company,
+      designation: designation,
+      phoneNumbers: phoneNumbers,
+      email: email,
+      website: website,
+      address: address,
+      otherInfo: otherInfo,
+      area: area,
+      plotNo: plotNo,
+      latitude: latitude,
+      longitude: longitude,
+      mapUrl: mapUrl,
+      distanceKm: distanceKm ?? this.distanceKm,
+      isScannedCard: isScannedCard,
+    );
+  }
+
+  factory MapContact.fromJson(Map<String, dynamic> json) {
+    final rawPhones = json['phone_numbers'];
+    final phones = rawPhones is List
+        ? rawPhones.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+
+    final rawLat = json['latitude'];
+    final rawLng = json['longitude'];
+    final rawDist = json['distance_km'];
+
+    return MapContact(
+      id: (json['id'] ?? '').toString(),
+      userId: (json['user_id'] ?? '').toString(),
+      fullName: (json['full_name'] ?? '').toString(),
+      company: (json['company'] ?? '').toString(),
+      designation: (json['designation'] ?? '').toString(),
+      phoneNumbers: phones,
+      email: (json['email'] ?? '').toString(),
+      website: (json['website'] ?? '').toString(),
+      address: (json['address'] ?? '').toString(),
+      otherInfo: (json['other_info'] ?? '').toString(),
+      area: (json['area'] ?? '').toString(),
+      plotNo: (json['plot_no'] ?? '').toString(),
+      latitude: rawLat is num ? rawLat.toDouble() : null,
+      longitude: rawLng is num ? rawLng.toDouble() : null,
+      mapUrl: (json['map_url'] ?? '').toString(),
+      distanceKm: rawDist is num ? rawDist.toDouble() : null,
+      isScannedCard: json['is_scanned_card'] as bool? ?? true,
+    );
+  }
+}
+
+class MapContactsResult {
+  const MapContactsResult({
+    required this.items,
+    required this.availableAreas,
+    required this.availablePlots,
+    required this.totalCount,
+    required this.geocodedCount,
+  });
+
+  final List<MapContact> items;
+  final List<String> availableAreas;
+  final List<String> availablePlots;
+  final int totalCount;
+  final int geocodedCount;
+
+  factory MapContactsResult.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final items = rawItems is List
+        ? rawItems
+            .whereType<Map<String, dynamic>>()
+            .map(MapContact.fromJson)
+            .toList()
+        : <MapContact>[];
+
+    final rawAreas = json['available_areas'];
+    final areas = rawAreas is List
+        ? rawAreas.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+
+    final rawPlots = json['available_plots'];
+    final plots = rawPlots is List
+        ? rawPlots.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+
+    return MapContactsResult(
+      items: items,
+      availableAreas: areas,
+      availablePlots: plots,
+      totalCount: (json['total_count'] as num?)?.toInt() ?? items.length,
+      geocodedCount: (json['geocoded_count'] as num?)?.toInt() ??
+          items.where((c) => c.hasCoordinates).length,
+    );
+  }
+}

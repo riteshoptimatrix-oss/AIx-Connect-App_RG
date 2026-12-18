@@ -11,6 +11,7 @@ from PIL import Image, UnidentifiedImageError
 
 from app.schemas.scan_card import ScanCardExtractResponse
 from app.services.ai_card_parser import parse_with_gemini_api
+from app.services.location_service import extract_plot_and_area
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"}
@@ -403,6 +404,8 @@ def parse_business_card_lines(
     if not full_name and company:
         full_name = company
 
+    extracted_area, extracted_plot = extract_plot_and_area(address=joined_address)
+
     return ScanCardExtractResponse(
         full_name=full_name,
         company=company,
@@ -412,6 +415,8 @@ def parse_business_card_lines(
         website=websites[0] if websites else "",
         address=joined_address,
         other_info="\n".join(other_parts),
+        area=extracted_area,
+        plot_no=extracted_plot,
         raw_front_text="\n".join(front_lines),
         raw_back_text="\n".join(back_lines),
     )

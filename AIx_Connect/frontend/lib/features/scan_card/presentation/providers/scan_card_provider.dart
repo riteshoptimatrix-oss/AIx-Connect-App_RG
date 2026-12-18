@@ -149,6 +149,8 @@ class ScanCardProvider extends ChangeNotifier {
     required String website,
     required String address,
     required String otherInfo,
+    String area = '',
+    String plotNo = '',
   }) async {
     if (_isSaving) return false;
 
@@ -170,6 +172,8 @@ class ScanCardProvider extends ChangeNotifier {
           website: website,
           address: address,
           otherInfo: otherInfo,
+          area: area,
+          plotNo: plotNo,
         );
         _savedContact = updated;
         _saveSuccessMessage =
@@ -184,6 +188,8 @@ class ScanCardProvider extends ChangeNotifier {
           website: website,
           address: address,
           otherInfo: otherInfo,
+          area: area,
+          plotNo: plotNo,
           rawFrontText: _extractedResult?.rawFrontText ?? '',
           rawBackText: _extractedResult?.rawBackText ?? '',
           clientRequestId: _activeClientRequestId,

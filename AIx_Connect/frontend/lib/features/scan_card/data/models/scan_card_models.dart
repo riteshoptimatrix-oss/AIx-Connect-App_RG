@@ -8,6 +8,8 @@ class ScanCardExtractResult {
     this.website = '',
     this.address = '',
     this.otherInfo = '',
+    this.area = '',
+    this.plotNo = '',
     this.rawFrontText = '',
     this.rawBackText = '',
   });
@@ -20,6 +22,8 @@ class ScanCardExtractResult {
   final String website;
   final String address;
   final String otherInfo;
+  final String area;
+  final String plotNo;
   final String rawFrontText;
   final String rawBackText;
 
@@ -38,6 +42,8 @@ class ScanCardExtractResult {
       website: (json['website'] ?? '').toString(),
       address: (json['address'] ?? '').toString(),
       otherInfo: (json['other_info'] ?? '').toString(),
+      area: (json['area'] ?? '').toString(),
+      plotNo: (json['plot_no'] ?? '').toString(),
       rawFrontText: (json['raw_front_text'] ?? '').toString(),
       rawBackText: (json['raw_back_text'] ?? '').toString(),
     );
@@ -56,6 +62,11 @@ class SavedScannedContact {
     this.website = '',
     this.address = '',
     this.otherInfo = '',
+    this.area = '',
+    this.plotNo = '',
+    this.latitude,
+    this.longitude,
+    this.mapUrl = '',
     this.isScannedCard = true,
     required this.createdAt,
     required this.updatedAt,
@@ -71,15 +82,25 @@ class SavedScannedContact {
   final String website;
   final String address;
   final String otherInfo;
+  final String area;
+  final String plotNo;
+  final double? latitude;
+  final double? longitude;
+  final String mapUrl;
   final bool isScannedCard;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  bool get hasCoordinates => latitude != null && longitude != null;
 
   factory SavedScannedContact.fromJson(Map<String, dynamic> json) {
     final rawPhones = json['phone_numbers'];
     final phones = rawPhones is List
         ? rawPhones.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
         : <String>[];
+
+    final rawLat = json['latitude'];
+    final rawLng = json['longitude'];
 
     return SavedScannedContact(
       id: (json['id'] ?? '').toString(),
@@ -92,6 +113,11 @@ class SavedScannedContact {
       website: (json['website'] ?? '').toString(),
       address: (json['address'] ?? '').toString(),
       otherInfo: (json['other_info'] ?? '').toString(),
+      area: (json['area'] ?? '').toString(),
+      plotNo: (json['plot_no'] ?? '').toString(),
+      latitude: rawLat is num ? rawLat.toDouble() : null,
+      longitude: rawLng is num ? rawLng.toDouble() : null,
+      mapUrl: (json['map_url'] ?? '').toString(),
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
       createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),

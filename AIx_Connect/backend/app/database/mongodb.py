@@ -55,6 +55,17 @@ class MongoDBManager:
             sparse=True,
             name="uq_contacts_user_client_req",
         )
+        await contacts.create_index(
+            [("user_id", ASCENDING), ("area", ASCENDING)],
+            name="idx_contacts_user_area",
+        )
+        await contacts.create_index(
+            [("user_id", ASCENDING), ("plot_no", ASCENDING)],
+            name="idx_contacts_user_plot",
+        )
+        from app.services.location_migration import migrate_contacts_schema
+
+        await migrate_contacts_schema(self.db)
 
     async def disconnect(self) -> None:
         """Close the MongoDB client connection."""

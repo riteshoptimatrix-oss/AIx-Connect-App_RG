@@ -7,6 +7,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../map/presentation/providers/map_provider.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../providers/contacts_provider.dart';
 
@@ -85,6 +86,9 @@ class _ContactsPageState extends State<ContactsPage> {
     if (!mounted) return false;
     if (ok) {
       context.read<DashboardProvider>().loadDashboard(force: true);
+      try {
+        context.read<MapProvider>().loadMapContacts(force: true);
+      } catch (_) {}
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('${contact.fullName} removed.'),
@@ -710,6 +714,23 @@ class _ContactDetailsPage extends StatelessWidget {
                             label: 'Address',
                             value: contact.address,
                             onCopy: () => onCopy('Address', contact.address),
+                          ),
+                        if (contact.plotNo.isNotEmpty || contact.area.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.pin_drop_outlined,
+                            iconColor: AppColors.indigoPrimary,
+                            label: 'Plot / Area',
+                            value: [contact.plotNo, contact.area]
+                                .where((s) => s.isNotEmpty)
+                                .join(' • '),
+                          ),
+                        if (contact.mapUrl.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.map_outlined,
+                            iconColor: AppColors.ceruleanAccent,
+                            label: 'Google Maps Link',
+                            value: contact.mapUrl,
+                            onCopy: () => onCopy('Map URL', contact.mapUrl),
                           ),
                         if (contact.otherInfo.isNotEmpty)
                           _DetailInfoTile(

@@ -29,22 +29,41 @@ class ContactsListResponse(BaseModel):
 )
 async def list_contacts(
     q: Optional[str] = Query(default=None, max_length=100),
+    area: Optional[str] = Query(default=None, max_length=150),
+    plot_no: Optional[str] = Query(default=None, max_length=80),
     session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> ContactsListResponse:
     current_user, _ = session
     query_filter: Dict[str, Any] = {"user_id": current_user.id}
 
+    and_clauses: List[Dict[str, Any]] = []
     if q and q.strip():
         escaped = re.escape(q.strip())
         regex = {"$regex": escaped, "$options": "i"}
-        query_filter["$or"] = [
-            {"full_name": regex},
-            {"company": regex},
-            {"designation": regex},
-            {"email": regex},
-            {"phone_numbers": regex},
-        ]
+        and_clauses.append(
+            {
+                "$or": [
+                    {"full_name": regex},
+                    {"company": regex},
+                    {"designation": regex},
+                    {"email": regex},
+                    {"phone_numbers": regex},
+                    {"address": regex},
+                    {"area": regex},
+                    {"plot_no": regex},
+                ]
+            }
+        )
+    if area and area.strip():
+        area_regex = {"$regex": re.escape(area.strip()), "$options": "i"}
+        and_clauses.append({"$or": [{"area": area_regex}, {"address": area_regex}]})
+    if plot_no and plot_no.strip():
+        plot_regex = {"$regex": re.escape(plot_no.strip()), "$options": "i"}
+        and_clauses.append({"$or": [{"plot_no": plot_regex}, {"address": plot_regex}]})
+
+    if and_clauses:
+        query_filter["$and"] = and_clauses
 
     cursor = db["contacts"].find(query_filter).sort("created_at", DESCENDING)
     items: List[ScannedContactResponse] = []

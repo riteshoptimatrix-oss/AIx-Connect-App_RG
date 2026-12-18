@@ -1,36 +1,1432 @@
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_colors.dart';
-import '../../../navigation/presentation/widgets/under_development_view.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../auth/presentation/screens/login_screen.dart';
+import '../../data/models/map_models.dart';
+import '../providers/map_provider.dart';
 
-class MapPage extends StatelessWidget {
-  const MapPage({super.key, this.initialAreaFilter});
+class MapPage extends StatefulWidget {
+  const MapPage({
+    super.key,
+    this.initialAreaFilter,
+    this.tileProvider,
+  });
 
   final String? initialAreaFilter;
+  final TileProvider? tileProvider;
+
+  @override
+  State<MapPage> createState() => _MapPageState();
+}
+
+class _MapPageState extends State<MapPage> {
+  final MapController _mapController = MapController();
+  final TextEditingController _searchController = TextEditingController();
+  String? _lastAppliedInitialFilter;
+  LatLng? _lastAutoCenteredUserPos;
+  bool _hasAutoFittedPins = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastAppliedInitialFilter = widget.initialAreaFilter;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final provider = context.read<MapProvider>();
+      await provider.initialize(
+        initialAreaFilter: widget.initialAreaFilter,
+      );
+      if (mounted) {
+        _syncCameraAfterLoad(provider);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant MapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialAreaFilter != _lastAppliedInitialFilter) {
+      _lastAppliedInitialFilter = widget.initialAreaFilter;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context
+            .read<MapProvider>()
+            .setAreaFilterExplicit(widget.initialAreaFilter);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  void _syncCameraAfterLoad(MapProvider provider) {
+    if (provider.viewMode != MapViewMode.map) return;
+    final userPos = provider.userPosition;
+    final pins = provider.mapPinContacts;
+
+    if (userPos != null && _lastAutoCenteredUserPos != userPos) {
+      _lastAutoCenteredUserPos = userPos;
+      if (pins.isNotEmpty && !provider.filterWithinRadius) {
+        _fitPinsAndUser(provider);
+      } else {
+        try {
+          _mapController.move(userPos, 11.8);
+        } catch (_) {}
+      }
+      return;
+    }
+
+    if (!_hasAutoFittedPins && pins.isNotEmpty) {
+      _hasAutoFittedPins = true;
+      _fitPinsAndUser(provider);
+    }
+  }
+
+  void _fitPinsAndUser(MapProvider provider) {
+    final points = <LatLng>[
+      if (provider.userPosition != null) provider.userPosition!,
+      ...provider.mapPinContacts.map((c) => c.latLng!),
+    ];
+    if (points.isEmpty) return;
+    try {
+      if (points.length == 1) {
+        _mapController.move(points.first, 12.2);
+      } else {
+        _mapController.fitCamera(
+          CameraFit.coordinates(
+            coordinates: points,
+            padding: const EdgeInsets.all(48),
+            maxZoom: 14.5,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleSessionExpired() async {
+    final auth = context.read<AuthProvider>();
+    await auth.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+  }
+
+  void _showSnackBar(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? AppColors.error : AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _callContact(MapContact contact) async {
+    final phone = contact.primaryPhone.replaceAll(RegExp(r'\s+'), '');
+    if (phone.isEmpty) {
+      _showSnackBar('No phone number saved for this contact.', isError: true);
+      return;
+    }
+    final uri = Uri(scheme: 'tel', path: phone);
+    final launched = await launchUrl(uri);
+    if (!launched) {
+      _showSnackBar('Unable to open phone dialer.', isError: true);
+    }
+  }
+
+  Future<void> _openDirections(MapContact contact) async {
+    Uri uri;
+    if (contact.hasCoordinates) {
+      uri = Uri.parse(
+        'https://www.google.com/maps/dir/?api=1&destination=${contact.latitude},${contact.longitude}',
+      );
+    } else if (contact.mapUrl.isNotEmpty) {
+      uri = Uri.parse(contact.mapUrl);
+    } else if (contact.address.isNotEmpty) {
+      final q = Uri.encodeComponent(contact.address);
+      uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$q');
+    } else {
+      _showSnackBar('No address or coordinates available.', isError: true);
+      return;
+    }
+
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched) {
+      _showSnackBar('Could not launch directions.', isError: true);
+    }
+  }
+
+  Future<void> _openInGoogleMaps(MapContact contact) async {
+    Uri? uri;
+    if (contact.mapUrl.isNotEmpty) {
+      uri = Uri.tryParse(contact.mapUrl);
+    }
+    if (uri == null) {
+      if (contact.hasCoordinates) {
+        uri = Uri.parse(
+          'https://www.google.com/maps/search/?api=1&query=${contact.latitude},${contact.longitude}',
+        );
+      } else {
+        final queryText = [
+          contact.company,
+          contact.address,
+          contact.area,
+        ].where((s) => s.trim().isNotEmpty).join(', ');
+        if (queryText.isEmpty) {
+          _showSnackBar('No Google Maps link or location available.', isError: true);
+          return;
+        }
+        uri = Uri.parse(
+          'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(queryText)}',
+        );
+      }
+    }
+
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched) {
+      _showSnackBar('Could not open Google Maps.', isError: true);
+    }
+  }
+
+  void _recenterMap(MapProvider provider) {
+    final target = provider.initialMapCenter;
+    final zoom = provider.userPosition != null ? 11.8 : 11.5;
+    _mapController.move(target, zoom);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return UnderDevelopmentView(
-      title: 'Map',
-      icon: Icons.map_outlined,
-      accentColor: AppColors.ceruleanAccent,
-      footer: initialAreaFilter != null && initialAreaFilter!.isNotEmpty
-          ? Container(
+    final provider = context.watch<MapProvider>();
+
+    if (provider.sessionExpired) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleSessionExpired();
+      });
+    }
+
+    final pins = provider.mapPinContacts;
+    final listItems = provider.listContacts;
+
+    return Column(
+      children: [
+        _MapControlsHeader(
+          provider: provider,
+          searchController: _searchController,
+          pinCount: pins.length,
+          totalCount: listItems.length,
+          onRefreshTap: () async {
+            _lastAutoCenteredUserPos = null;
+            _hasAutoFittedPins = false;
+            await Future.wait([
+              provider.detectUserLocation(),
+              provider.loadMapContacts(force: true),
+            ]);
+            if (mounted) {
+              _syncCameraAfterLoad(provider);
+            }
+          },
+        ),
+        if (provider.locationStatus != UserLocationStatus.granted &&
+            provider.locationStatus != UserLocationStatus.initial &&
+            provider.locationStatus != UserLocationStatus.loading &&
+            provider.locationMessage != null)
+          _LocationPermissionBanner(
+            status: provider.locationStatus,
+            message: provider.locationMessage!,
+            onRetry: () async {
+              await provider.detectUserLocation();
+              if (mounted) _syncCameraAfterLoad(provider);
+            },
+            onOpenSettings: () async {
+              if (provider.locationStatus ==
+                  UserLocationStatus.serviceDisabled) {
+                await Geolocator.openLocationSettings();
+              } else {
+                await Geolocator.openAppSettings();
+              }
+            },
+          ),
+        if (provider.errorMessage != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: Container(
+              width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: AppColors.surfaceSubtle,
+                color: AppColors.error.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.error.withValues(alpha: 0.25),
+                ),
               ),
               child: Text(
-                'Selected filter: $initialAreaFilter',
+                provider.errorMessage!,
                 style: const TextStyle(
                   fontSize: 12.5,
-                  color: AppColors.textSecondary,
+                  color: AppColors.error,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-            )
-          : null,
+            ),
+          ),
+        Expanded(
+          child: provider.viewMode == MapViewMode.map
+              ? _buildMapView(provider, pins)
+              : _buildListView(provider, listItems),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMapView(MapProvider provider, List<MapContact> pins) {
+    final userPos = provider.userPosition;
+    final center = provider.initialMapCenter;
+    final selected = provider.selectedContact;
+    final circlePoints = userPos != null
+        ? MapProvider.buildGeodesicCircle(
+            userPos,
+            radiusKm: MapProvider.defaultRadiusKm,
+          )
+        : const <LatLng>[];
+
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(
+            initialCenter: center,
+            initialZoom: userPos != null ? 11.8 : 11.0,
+            onTap: (_, _) => provider.selectContact(null),
+            onLongPress: (_, latLng) {
+              provider.setManualUserLocation(latLng);
+              _lastAutoCenteredUserPos = latLng;
+              _showSnackBar(
+                'Center location set (${latLng.latitude.toStringAsFixed(4)}, ${latLng.longitude.toStringAsFixed(4)}). 7 km circle updated.',
+              );
+            },
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.aixconnect.app',
+              tileProvider: widget.tileProvider ?? NetworkTileProvider(),
+            ),
+            if (circlePoints.isNotEmpty)
+              PolygonLayer(
+                polygons: [
+                  Polygon(
+                    points: circlePoints,
+                    color: AppColors.ceruleanAccent.withValues(alpha: 0.14),
+                    borderColor: AppColors.ceruleanAccent,
+                    borderStrokeWidth: 2,
+                  ),
+                ],
+              ),
+            MarkerLayer(
+              markers: [
+                if (userPos != null)
+                  Marker(
+                    point: userPos,
+                    width: 44,
+                    height: 44,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: provider.isManualLocation
+                            ? AppColors.magentaRose
+                            : AppColors.ceruleanAccent,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 3),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.25),
+                            blurRadius: 6,
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.my_location_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ...pins.map((contact) {
+                  final isSelected = selected?.id == contact.id;
+                  final inRadius = userPos == null || provider.isWithinRadius(contact);
+                  return Marker(
+                    point: contact.latLng!,
+                    width: isSelected ? 48 : 40,
+                    height: isSelected ? 48 : 40,
+                    child: GestureDetector(
+                      onTap: () {
+                        provider.selectContact(contact);
+                        _mapController.move(
+                          contact.latLng!,
+                          _mapController.camera.zoom < 13
+                              ? 13.5
+                              : _mapController.camera.zoom,
+                        );
+                      },
+                      child: _ContactPinMarker(
+                        contact: contact,
+                        isSelected: isSelected,
+                        isWithinRadius: inRadius,
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ],
+        ),
+        Positioned(
+          top: 12,
+          right: 12,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'recenter_map_btn',
+                tooltip: 'Center on my location',
+                backgroundColor: AppColors.surfaceWhite,
+                foregroundColor: AppColors.indigoPrimary,
+                onPressed: () => _recenterMap(provider),
+                child: const Icon(Icons.my_location_rounded),
+              ),
+              if (pins.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'fit_all_pins_btn',
+                  tooltip: 'Show all contact pins',
+                  backgroundColor: AppColors.surfaceWhite,
+                  foregroundColor: AppColors.ceruleanAccent,
+                  onPressed: () => _fitPinsAndUser(provider),
+                  child: const Icon(Icons.zoom_out_map_rounded),
+                ),
+              ],
+              if (provider.isManualLocation) ...[
+                const SizedBox(height: 8),
+                ActionChip(
+                  backgroundColor: AppColors.surfaceWhite,
+                  avatar: const Icon(
+                    Icons.gps_fixed_rounded,
+                    size: 16,
+                    color: AppColors.ceruleanAccent,
+                  ),
+                  label: const Text(
+                    'Use GPS',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  onPressed: () async {
+                    _lastAutoCenteredUserPos = null;
+                    await provider.detectUserLocation();
+                    if (mounted) _syncCameraAfterLoad(provider);
+                  },
+                ),
+              ],
+              if (provider.unresolvedCount > 0) ...[
+                const SizedBox(height: 8),
+                ActionChip(
+                  backgroundColor: AppColors.surfaceWhite,
+                  avatar: provider.isEnriching
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.add_location_alt_outlined,
+                          size: 16,
+                          color: AppColors.indigoPrimary,
+                        ),
+                  label: Text(
+                    'Geocode ${provider.unresolvedCount}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  onPressed: provider.isEnriching
+                      ? null
+                      : () async {
+                          final updated =
+                              await provider.enrichMissingLocations();
+                          _showSnackBar('Geocoded $updated contact(s).');
+                          if (mounted) _fitPinsAndUser(provider);
+                        },
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (selected == null && userPos != null)
+          Positioned(
+            left: 12,
+            bottom: 12,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceWhite.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.10),
+                      blurRadius: 6,
+                    ),
+                  ],
+                ),
+                child: const Text(
+                  'Tip: Long-press map to adjust your 7 km center',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (provider.isLoading)
+          const Positioned(
+            top: 12,
+            left: 12,
+            child: Card(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 8),
+                    Text('Loading pins...', style: TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (selected != null)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(
+              top: false,
+              child: _SelectedContactMapCard(
+                contact: selected,
+                distanceKm: provider.distanceKmFor(selected),
+                isWithinRadius: userPos != null && provider.isWithinRadius(selected),
+                isLocating: provider.locatingContactId == selected.id,
+                onClose: () => provider.selectContact(null),
+                onCall: () => _callContact(selected),
+                onDirections: () => _openDirections(selected),
+                onOpenGoogleMaps: () => _openInGoogleMaps(selected),
+                onLocate: () async {
+                  final ok = await provider.locateSingleContact(selected.id);
+                  if (ok) {
+                    _showSnackBar('Location & map URL updated.');
+                  }
+                },
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildListView(MapProvider provider, List<MapContact> items) {
+    if (provider.isLoading && items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.location_off_outlined,
+                size: 46,
+                color: AppColors.textMuted,
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'No matching contacts found',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Try clearing your Area/Plot filters or scan a visiting card.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+              if (provider.selectedArea != null ||
+                  provider.selectedPlot != null ||
+                  provider.searchQuery.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () {
+                    _searchController.clear();
+                    provider.clearFilters();
+                  },
+                  child: const Text('Clear Filters'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    final grouped = <String, List<MapContact>>{};
+    for (final c in items) {
+      final key = provider.listGroupingMode == ListGroupingMode.areaWise
+          ? (c.area.isNotEmpty ? c.area : 'Unassigned Area')
+          : (c.plotNo.isNotEmpty ? c.plotNo : 'Unassigned Plot');
+      grouped.putIfAbsent(key, () => <MapContact>[]).add(c);
+    }
+
+    final groupKeys = grouped.keys.toList()
+      ..sort((a, b) {
+        final aUn = a.startsWith('Unassigned');
+        final bUn = b.startsWith('Unassigned');
+        if (aUn != bUn) return aUn ? 1 : -1;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          child: Row(
+            children: [
+              const Text(
+                'Group by:',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('Area-Wise'),
+                selected:
+                    provider.listGroupingMode == ListGroupingMode.areaWise,
+                onSelected: (_) =>
+                    provider.setListGroupingMode(ListGroupingMode.areaWise),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('Plot-Wise'),
+                selected:
+                    provider.listGroupingMode == ListGroupingMode.plotWise,
+                onSelected: (_) =>
+                    provider.setListGroupingMode(ListGroupingMode.plotWise),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+            itemCount: groupKeys.length,
+            itemBuilder: (context, index) {
+              final groupTitle = groupKeys[index];
+              final groupContacts = grouped[groupTitle]!;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          provider.listGroupingMode == ListGroupingMode.areaWise
+                              ? Icons.location_city_rounded
+                              : Icons.grid_view_rounded,
+                          size: 17,
+                          color: AppColors.indigoPrimary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            groupTitle,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            '${groupContacts.length}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.indigoPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ...groupContacts.map((contact) {
+                    final dist = provider.distanceKmFor(contact);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _MapListContactTile(
+                        contact: contact,
+                        distanceKm: dist,
+                        isWithinRadius: provider.userPosition != null &&
+                            provider.isWithinRadius(contact),
+                        isLocating: provider.locatingContactId == contact.id,
+                        onShowOnMap: contact.hasCoordinates
+                            ? () {
+                                provider.setViewMode(MapViewMode.map);
+                                provider.selectContact(contact);
+                                WidgetsBinding.instance.addPostFrameCallback(
+                                  (_) {
+                                    if (mounted) {
+                                      _mapController.move(
+                                        contact.latLng!,
+                                        14.0,
+                                      );
+                                    }
+                                  },
+                                );
+                              }
+                            : null,
+                        onLocate: () async {
+                          final ok =
+                              await provider.locateSingleContact(contact.id);
+                          if (ok) {
+                            _showSnackBar('Location resolved.');
+                          }
+                        },
+                        onCall: () => _callContact(contact),
+                        onDirections: () => _openDirections(contact),
+                        onOpenGoogleMaps: () => _openInGoogleMaps(contact),
+                      ),
+                    );
+                  }),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MapControlsHeader extends StatelessWidget {
+  const _MapControlsHeader({
+    required this.provider,
+    required this.searchController,
+    required this.pinCount,
+    required this.totalCount,
+    required this.onRefreshTap,
+  });
+
+  final MapProvider provider;
+  final TextEditingController searchController;
+  final int pinCount;
+  final int totalCount;
+  final VoidCallback onRefreshTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final areas = provider.availableAreas;
+    final plots = provider.availablePlots;
+    final inRadiusCount = provider.withinRadiusCount;
+
+    return Container(
+      color: AppColors.surfaceWhite,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Plot & Area Map',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      provider.viewMode == MapViewMode.map
+                          ? (provider.userPosition != null &&
+                                  provider.filterWithinRadius
+                              ? '$pinCount pins within 7 km'
+                              : '$pinCount pins mapped ($totalCount total • $inRadiusCount in 7 km)')
+                          : '$totalCount contacts in list',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SegmentedButton<MapViewMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: MapViewMode.map,
+                    icon: Icon(Icons.map_outlined, size: 16),
+                    label: Text('Map'),
+                  ),
+                  ButtonSegment(
+                    value: MapViewMode.list,
+                    icon: Icon(Icons.view_list_rounded, size: 16),
+                    label: Text('List'),
+                  ),
+                ],
+                selected: {provider.viewMode},
+                onSelectionChanged: (selection) {
+                  provider.setViewMode(selection.first);
+                },
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Refresh location & pins',
+                icon: const Icon(
+                  Icons.refresh_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                onPressed: provider.isLoading ? null : onRefreshTap,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: searchController,
+            onChanged: provider.setSearchQuery,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search contacts, plot, area, or company...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: provider.searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () {
+                        searchController.clear();
+                        provider.setSearchQuery('');
+                      },
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                if (provider.userPosition != null) ...[
+                  FilterChip(
+                    avatar: const Icon(Icons.radar_rounded, size: 16),
+                    label: Text('Within 7 km ($inRadiusCount)'),
+                    selected: provider.filterWithinRadius,
+                    onSelected: provider.setFilterWithinRadius,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                ChoiceChip(
+                  label: const Text('All Areas'),
+                  selected: provider.selectedArea == null,
+                  onSelected: (_) => provider.setAreaFilterExplicit(null),
+                ),
+                ...areas.map(
+                  (area) => Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: ChoiceChip(
+                      label: Text(area),
+                      selected: provider.selectedArea?.toLowerCase() ==
+                          area.toLowerCase(),
+                      onSelected: (_) => provider.applyAreaFilter(area),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (plots.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('All Plots'),
+                    selected: provider.selectedPlot == null,
+                    onSelected: (_) => provider.applyPlotFilter(null),
+                  ),
+                  ...plots.map(
+                    (plot) => Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: ChoiceChip(
+                        avatar: const Icon(Icons.pin_drop_outlined, size: 14),
+                        label: Text(plot),
+                        selected: provider.selectedPlot?.toLowerCase() ==
+                            plot.toLowerCase(),
+                        onSelected: (_) => provider.applyPlotFilter(plot),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LocationPermissionBanner extends StatelessWidget {
+  const _LocationPermissionBanner({
+    required this.status,
+    required this.message,
+    required this.onRetry,
+    required this.onOpenSettings,
+  });
+
+  final UserLocationStatus status;
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final needsSettings = status == UserLocationStatus.deniedForever ||
+        status == UserLocationStatus.serviceDisabled;
+
+    return Container(
+      width: double.infinity,
+      color: AppColors.amberGold.withValues(alpha: 0.14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.location_searching_rounded,
+            size: 18,
+            color: AppColors.textPrimary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: needsSettings ? onOpenSettings : onRetry,
+            child: Text(needsSettings ? 'Settings' : 'Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ContactPinMarker extends StatelessWidget {
+  const _ContactPinMarker({
+    required this.contact,
+    required this.isSelected,
+    required this.isWithinRadius,
+  });
+
+  final MapContact contact;
+  final bool isSelected;
+  final bool isWithinRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = isSelected
+        ? AppColors.magentaRose
+        : isWithinRadius
+            ? AppColors.indigoPrimary
+            : AppColors.amberGold;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bgColor,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: isSelected ? 3 : 2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: isSelected ? 8 : 4,
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        contact.fullName.isNotEmpty
+            ? contact.fullName[0].toUpperCase()
+            : 'C',
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: isSelected ? 16 : 14,
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectedContactMapCard extends StatelessWidget {
+  const _SelectedContactMapCard({
+    required this.contact,
+    required this.distanceKm,
+    required this.isWithinRadius,
+    required this.isLocating,
+    required this.onClose,
+    required this.onCall,
+    required this.onDirections,
+    required this.onOpenGoogleMaps,
+    required this.onLocate,
+  });
+
+  final MapContact contact;
+  final double? distanceKm;
+  final bool isWithinRadius;
+  final bool isLocating;
+  final VoidCallback onClose;
+  final VoidCallback onCall;
+  final VoidCallback onDirections;
+  final VoidCallback onOpenGoogleMaps;
+  final VoidCallback onLocate;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 8,
+      color: AppColors.surfaceWhite,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor:
+                      AppColors.indigoPrimary.withValues(alpha: 0.12),
+                  child: Text(
+                    contact.fullName.isNotEmpty
+                        ? contact.fullName[0].toUpperCase()
+                        : 'C',
+                    style: const TextStyle(
+                      color: AppColors.indigoPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        contact.fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      if (contact.company.isNotEmpty ||
+                          contact.designation.isNotEmpty)
+                        Text(
+                          [contact.company, contact.designation]
+                              .where((s) => s.isNotEmpty)
+                              .join(' • '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: onClose,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (contact.plotNo.isNotEmpty)
+                  _TagPill(
+                    icon: Icons.pin_drop_outlined,
+                    label: contact.plotNo,
+                    color: AppColors.indigoPrimary,
+                  ),
+                if (contact.area.isNotEmpty)
+                  _TagPill(
+                    icon: Icons.location_city_rounded,
+                    label: contact.area,
+                    color: AppColors.success,
+                  ),
+                if (distanceKm != null)
+                  _TagPill(
+                    icon: Icons.near_me_outlined,
+                    label:
+                        '${distanceKm!.toStringAsFixed(2)} km (${isWithinRadius ? 'Within 7 km' : 'Outside 7 km'})',
+                    color: isWithinRadius
+                        ? AppColors.ceruleanAccent
+                        : AppColors.amberGold,
+                  ),
+              ],
+            ),
+            if (contact.mapUrl.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.link_rounded,
+                    size: 15,
+                    color: AppColors.ceruleanAccent,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      contact.mapUrl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.ceruleanAccent,
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: isLocating ? null : onLocate,
+                  icon: isLocating
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_outlined, size: 15),
+                  label: const Text('Fetch Google Maps Link'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: onCall,
+                  icon: const Icon(Icons.call_outlined, size: 16),
+                  label: const Text('Call'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onDirections,
+                  icon: const Icon(Icons.directions_outlined, size: 16),
+                  label: const Text('Directions'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onOpenGoogleMaps,
+                  icon: const Icon(Icons.map_outlined, size: 16),
+                  label: const Text('Open in Google Maps'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MapListContactTile extends StatelessWidget {
+  const _MapListContactTile({
+    required this.contact,
+    required this.distanceKm,
+    required this.isWithinRadius,
+    required this.isLocating,
+    required this.onShowOnMap,
+    required this.onLocate,
+    required this.onCall,
+    required this.onDirections,
+    required this.onOpenGoogleMaps,
+  });
+
+  final MapContact contact;
+  final double? distanceKm;
+  final bool isWithinRadius;
+  final bool isLocating;
+  final VoidCallback? onShowOnMap;
+  final VoidCallback onLocate;
+  final VoidCallback onCall;
+  final VoidCallback onDirections;
+  final VoidCallback onOpenGoogleMaps;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        contact.fullName,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      if (contact.company.isNotEmpty ||
+                          contact.designation.isNotEmpty)
+                        Text(
+                          [contact.company, contact.designation]
+                              .where((s) => s.isNotEmpty)
+                              .join(' • '),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (onShowOnMap != null)
+                  IconButton(
+                    tooltip: 'Show pin on map',
+                    icon: const Icon(
+                      Icons.place_rounded,
+                      color: AppColors.indigoPrimary,
+                    ),
+                    onPressed: onShowOnMap,
+                  )
+                else
+                  TextButton(
+                    onPressed: isLocating ? null : onLocate,
+                    child: isLocating
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Locate'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (contact.plotNo.isNotEmpty)
+                  _TagPill(
+                    icon: Icons.pin_drop_outlined,
+                    label: contact.plotNo,
+                    color: AppColors.indigoPrimary,
+                  ),
+                if (contact.area.isNotEmpty)
+                  _TagPill(
+                    icon: Icons.location_city_rounded,
+                    label: contact.area,
+                    color: AppColors.success,
+                  ),
+                if (distanceKm != null)
+                  _TagPill(
+                    icon: Icons.near_me_outlined,
+                    label:
+                        '${distanceKm!.toStringAsFixed(2)} km (${isWithinRadius ? 'Within 7 km' : 'Outside 7 km'})',
+                    color: isWithinRadius
+                        ? AppColors.ceruleanAccent
+                        : AppColors.amberGold,
+                  ),
+                if (!contact.hasCoordinates)
+                  const _TagPill(
+                    icon: Icons.gps_off_rounded,
+                    label: 'No GPS coordinates',
+                    color: AppColors.textMuted,
+                  ),
+              ],
+            ),
+            if (contact.address.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                contact.address,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+            if (contact.mapUrl.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                contact.mapUrl,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.ceruleanAccent,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: onCall,
+                  icon: const Icon(Icons.call_outlined, size: 15),
+                  label: const Text('Call'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onDirections,
+                  icon: const Icon(Icons.directions_outlined, size: 15),
+                  label: const Text('Directions'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onOpenGoogleMaps,
+                  icon: const Icon(Icons.map_outlined, size: 15),
+                  label: const Text('Open in Google Maps'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TagPill extends StatelessWidget {
+  const _TagPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

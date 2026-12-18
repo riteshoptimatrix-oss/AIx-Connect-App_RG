@@ -14,6 +14,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("JWT_ALGORITHM", "HS256")
 os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
+os.environ.setdefault("PLAYWRIGHT_LOCATION_ENABLED", "false")
 
 from app.core.config import get_settings  # noqa: E402
 from app.database.mongodb import mongodb  # noqa: E402

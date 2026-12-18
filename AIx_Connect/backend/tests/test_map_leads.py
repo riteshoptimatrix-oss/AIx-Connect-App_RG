@@ -1,0 +1,203 @@
+from datetime import datetime, timezone
+from typing import Any, Dict
+
+import pytest
+from httpx import AsyncClient
+
+from app.database.mongodb import mongodb
+from app.services import location_service
+from app.services.location_migration import migrate_contacts_schema
+
+
+def test_extract_plot_and_area_from_addresses() -> None:
+    area1, plot1 = location_service.extract_plot_and_area(
+        "409, Pushpam Complex, Opp. Seema Hall, Anand Nagar Road, Ahmedabad-380015"
+    )
+    assert plot1 == "409"
+    assert area1 == "Anand Nagar Road, Ahmedabad"
+
+    area2, plot2 = location_service.extract_plot_and_area(
+        "Plot No. 42, GIDC Phase 2, Vatva, Ahmedabad"
+    )
+    assert plot2 == "Plot 42"
+    assert area2 == "Vatva, Ahmedabad"
+
+    # Existing values are preserved when already set
+    area3, plot3 = location_service.extract_plot_and_area(
+        "Plot No. 99, Naroda, Ahmedabad",
+        existing_area="Naroda GIDC",
+        existing_plot_no="Plot 99",
+    )
+    assert area3 == "Naroda GIDC"
+    assert plot3 == "Plot 99"
+
+
+def test_extract_google_maps_url_and_coords() -> None:
+    sample_text = (
+        "MAP_URL: https://www.google.com/maps/place/OptiMatrix/@23.01234,72.52345,17z\n"
+        "COORDS: 23.01234, 72.52345"
+    )
+    url = location_service.extract_google_maps_url(sample_text)
+    assert url == "https://www.google.com/maps/place/OptiMatrix/@23.01234,72.52345,17z"
+    coords = location_service.extract_coords_from_text(sample_text)
+    assert coords == (23.01234, 72.52345)
+
+
+@pytest.mark.asyncio
+async def test_resolve_contact_location_uses_playwright_fallback_when_nominatim_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_nominatim(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def _fake_playwright(
+        contact: Dict[str, Any], *, need_coords: bool = True
+    ) -> tuple[str, tuple[float, float]]:
+        assert need_coords is True
+        return (
+            "https://www.google.com/maps/place/TestCo/@23.015,72.515,17z",
+            (23.015, 72.515),
+        )
+
+    monkeypatch.setattr(location_service, "geocode_with_nominatim", _fake_nominatim)
+    monkeypatch.setattr(
+        location_service,
+        "fetch_location_via_playwright_gemini",
+        _fake_playwright,
+    )
+
+    resolved = await location_service.resolve_contact_location(
+        {
+            "company": "TestCo",
+            "address": "Plot 12, Vatva GIDC, Ahmedabad",
+        }
+    )
+    assert resolved["plot_no"] == "Plot 12"
+    assert resolved["area"] == "Vatva GIDC, Ahmedabad"
+    assert resolved["latitude"] == 23.015
+    assert resolved["longitude"] == 72.515
+    assert resolved["map_url"].startswith("https://www.google.com/maps/")
+
+
+@pytest.mark.asyncio
+async def test_areas_and_map_contacts_endpoints_and_migration(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_nominatim(*args: Any, **kwargs: Any) -> tuple[float, float]:
+        return (23.012, 72.523)
+
+    monkeypatch.setattr(
+        "app.api.v1.map_leads.geocode_with_nominatim",
+        _fake_nominatim,
+    )
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Map Tester",
+            "email": "maptester@example.com",
+            "password": "Password123",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["access_token"]
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    db = mongodb.get_database()
+    now = datetime.now(timezone.utc)
+    # Insert legacy doc without new schema fields + geocoded doc + distant doc
+    await db["contacts"].insert_many(
+        [
+            {
+                "user_id": user_id,
+                "full_name": "Vishal Shah",
+                "company": "OptiInfo",
+                "designation": "Entrepreneur",
+                "phone_numbers": ["+919427950645"],
+                "email": "info@optinfo.com",
+                "website": "",
+                "address": "409, Pushpam Complex, Anand Nagar Road, Ahmedabad-380015",
+                "other_info": "",
+                "is_scanned_card": True,
+                "client_request_id": "legacy-req-1",
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "user_id": user_id,
+                "full_name": "Near Lead",
+                "company": "Vatva Industries",
+                "designation": "Director",
+                "phone_numbers": ["+919999900001"],
+                "email": "near@vatva.in",
+                "website": "https://vatva.in",
+                "address": "Plot No. 42, Vatva, Ahmedabad",
+                "area": "Vatva, Ahmedabad",
+                "plot_no": "Plot 42",
+                "latitude": 23.025,
+                "longitude": 72.575,
+                "map_url": "https://www.google.com/maps/place/Vatva/@23.025,72.575,17z",
+                "is_scanned_card": True,
+                "client_request_id": "near-req-2",
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "user_id": user_id,
+                "full_name": "Far Lead",
+                "company": "Surat Exports",
+                "designation": "Owner",
+                "phone_numbers": ["+919999900002"],
+                "email": "",
+                "website": "",
+                "address": "Plot 9, Ring Road, Surat",
+                "area": "Ring Road, Surat",
+                "plot_no": "Plot 9",
+                "latitude": 21.1702,
+                "longitude": 72.8311,
+                "map_url": "https://www.google.com/maps/place/Surat/@21.1702,72.8311,17z",
+                "is_scanned_card": True,
+                "client_request_id": "far-req-3",
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+
+    migrated = await migrate_contacts_schema(db)
+    assert migrated >= 1
+
+    # 1. Verify /api/v1/leads/areas returns live areas + plots breakdown
+    areas_resp = await client.get("/api/v1/leads/areas", headers=headers)
+    assert areas_resp.status_code == 200
+    areas = areas_resp.json()["items"]
+    area_names = {a["area_name"]: a for a in areas}
+    assert "Anand Nagar Road, Ahmedabad" in area_names
+    assert area_names["Vatva, Ahmedabad"]["plots"] == [
+        {"plot_no": "Plot 42", "lead_count": 1}
+    ]
+
+    # 2. Verify /api/v1/map/contacts returns unresolved + filtered contacts
+    map_resp = await client.get(
+        "/api/v1/map/contacts",
+        params={"user_lat": 23.0225, "user_lng": 72.5714, "radius_km": 7.0},
+        headers=headers,
+    )
+    assert map_resp.status_code == 200
+    payload = map_resp.json()
+    names = {c["full_name"] for c in payload["items"]}
+    # Near Lead is within 7 km; Far Lead (>200 km) is excluded; Vishal Shah (unresolved) remains in list
+    assert "Near Lead" in names
+    assert "Vishal Shah" in names
+    assert "Far Lead" not in names
+
+    # 3. Verify /api/v1/contacts?area=...&plot_no=... filtering
+    filtered_resp = await client.get(
+        "/api/v1/contacts",
+        params={"area": "Vatva", "plot_no": "Plot 42"},
+        headers=headers,
+    )
+    assert filtered_resp.status_code == 200
+    assert len(filtered_resp.json()["items"]) == 1
+    assert filtered_resp.json()["items"][0]["full_name"] == "Near Lead"

@@ -10,6 +10,7 @@ import '../../../auth/presentation/widgets/brand_button.dart';
 import '../../../auth/presentation/widgets/brand_text_field.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../map/presentation/providers/map_provider.dart';
 import '../../data/models/scan_card_models.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
@@ -42,6 +43,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _websiteController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
+  final TextEditingController _areaController = TextEditingController();
+  final TextEditingController _plotNoController = TextEditingController();
   final TextEditingController _otherInfoController = TextEditingController();
   final List<TextEditingController> _phoneControllers = [];
 
@@ -64,6 +67,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
     _emailController.dispose();
     _websiteController.dispose();
     _addressController.dispose();
+    _areaController.dispose();
+    _plotNoController.dispose();
     _otherInfoController.dispose();
     for (final controller in _phoneControllers) {
       controller.dispose();
@@ -78,6 +83,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
     _emailController.text = result.email;
     _websiteController.text = result.website;
     _addressController.text = result.address;
+    _areaController.text = result.area;
+    _plotNoController.text = result.plotNo;
     _otherInfoController.text = result.otherInfo;
 
     for (final controller in _phoneControllers) {
@@ -271,6 +278,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
       website: _websiteController.text,
       address: _addressController.text,
       otherInfo: _otherInfoController.text,
+      area: _areaController.text,
+      plotNo: _plotNoController.text,
     );
 
     if (!mounted) return;
@@ -278,6 +287,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
     if (ok && provider.saveSuccessMessage != null) {
       context.read<DashboardProvider>().loadDashboard(force: true);
       context.read<ContactsProvider>().loadContacts(force: true);
+      try {
+        context.read<MapProvider>().loadMapContacts(force: true);
+      } catch (_) {}
       _showSnackBar(provider.saveSuccessMessage!);
     }
   }
@@ -290,6 +302,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
     _emailController.clear();
     _websiteController.clear();
     _addressController.clear();
+    _areaController.clear();
+    _plotNoController.clear();
     _otherInfoController.clear();
     for (final c in _phoneControllers) {
       c.dispose();
@@ -462,6 +476,8 @@ class _ScanCardPageState extends State<ScanCardPage> {
                     emailController: _emailController,
                     websiteController: _websiteController,
                     addressController: _addressController,
+                    areaController: _areaController,
+                    plotNoController: _plotNoController,
                     otherInfoController: _otherInfoController,
                     phoneControllers: _phoneControllers,
                     onAddPhone: () {
@@ -732,6 +748,8 @@ class _ExtractedContactFormCard extends StatelessWidget {
     required this.emailController,
     required this.websiteController,
     required this.addressController,
+    required this.areaController,
+    required this.plotNoController,
     required this.otherInfoController,
     required this.phoneControllers,
     required this.onAddPhone,
@@ -748,6 +766,8 @@ class _ExtractedContactFormCard extends StatelessWidget {
   final TextEditingController emailController;
   final TextEditingController websiteController;
   final TextEditingController addressController;
+  final TextEditingController areaController;
+  final TextEditingController plotNoController;
   final TextEditingController otherInfoController;
   final List<TextEditingController> phoneControllers;
   final VoidCallback onAddPhone;
@@ -997,6 +1017,45 @@ class _ExtractedContactFormCard extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(height: 14),
+              if (isWide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: BrandTextField(
+                        controller: areaController,
+                        label: 'Area / Locality',
+                        hintText: 'e.g. Anand Nagar, Ahmedabad',
+                        prefixIcon: Icons.location_city_rounded,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: BrandTextField(
+                        controller: plotNoController,
+                        label: 'Plot / Unit No.',
+                        hintText: 'e.g. Plot 42, 409',
+                        prefixIcon: Icons.pin_drop_outlined,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                BrandTextField(
+                  controller: areaController,
+                  label: 'Area / Locality',
+                  hintText: 'e.g. Anand Nagar, Ahmedabad',
+                  prefixIcon: Icons.location_city_rounded,
+                ),
+                const SizedBox(height: 14),
+                BrandTextField(
+                  controller: plotNoController,
+                  label: 'Plot / Unit No.',
+                  hintText: 'e.g. Plot 42, 409',
+                  prefixIcon: Icons.pin_drop_outlined,
+                ),
+              ],
               const SizedBox(height: 14),
               const Text(
                 'Other Information / Notes',

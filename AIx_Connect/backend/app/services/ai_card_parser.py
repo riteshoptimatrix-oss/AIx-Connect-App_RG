@@ -6,6 +6,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.schemas.scan_card import ScanCardExtractResponse
+from app.services.location_service import extract_plot_and_area
 
 logger = logging.getLogger("aix_connect.ai_parser")
 
@@ -98,6 +99,11 @@ async def parse_with_gemini_api(
                     str(parsed.get("full_name") or "").strip() or resolved_company
                 )
 
+                resolved_address = str(parsed.get("address") or "").strip()
+                extracted_area, extracted_plot = extract_plot_and_area(
+                    address=resolved_address
+                )
+
                 return ScanCardExtractResponse(
                     full_name=resolved_full_name,
                     company=resolved_company,
@@ -105,8 +111,10 @@ async def parse_with_gemini_api(
                     phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
                     email=str(parsed.get("email") or "").strip().lower(),
                     website=str(parsed.get("website") or "").strip(),
-                    address=str(parsed.get("address") or "").strip(),
+                    address=resolved_address,
                     other_info=str(parsed.get("other_info") or "").strip(),
+                    area=extracted_area,
+                    plot_no=extracted_plot,
                     raw_front_text="\n".join(front_lines),
                     raw_back_text="\n".join(back_lines),
                 )

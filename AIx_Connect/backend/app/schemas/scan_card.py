@@ -15,12 +15,14 @@ class ScanCardExtractResponse(BaseModel):
     website: str = ""
     address: str = ""
     other_info: str = ""
+    area: str = ""
+    plot_no: str = ""
     raw_front_text: str = ""
     raw_back_text: str = ""
 
 
 class ScannedContactBase(BaseModel):
-    """Editable business card contact fields."""
+    """Editable business card contact fields with optional plot/area/map metadata."""
 
     full_name: str = Field(..., min_length=1, max_length=120)
     company: str = Field(default="", max_length=150)
@@ -30,6 +32,11 @@ class ScannedContactBase(BaseModel):
     website: str = Field(default="", max_length=255)
     address: str = Field(default="", max_length=500)
     other_info: str = Field(default="", max_length=1000)
+    area: str = Field(default="", max_length=150)
+    plot_no: str = Field(default="", max_length=80)
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    map_url: str = Field(default="", max_length=1000)
 
     @field_validator("full_name")
     @classmethod
@@ -47,6 +54,16 @@ class ScannedContactBase(BaseModel):
             return ""
         if "@" not in cleaned or "." not in cleaned.split("@")[-1]:
             raise ValueError("Please provide a valid email address.")
+        return cleaned
+
+    @field_validator("map_url")
+    @classmethod
+    def validate_optional_map_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        if not cleaned.lower().startswith(("http://", "https://")):
+            raise ValueError("Map URL must start with http:// or https://.")
         return cleaned
 
     @field_validator("phone_numbers")
@@ -67,7 +84,7 @@ class ScannedContactBase(BaseModel):
 
 
 class ScannedContactCreate(ScannedContactBase):
-    """Payload to save a user-verified scanned business card."""
+    """Payload to save a user-verified business card."""
 
     raw_front_text: str = Field(default="", max_length=5000)
     raw_back_text: str = Field(default="", max_length=5000)
