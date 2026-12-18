@@ -10,7 +10,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../contacts/presentation/screens/add_contact_page.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../qr/presentation/screens/qr_scanner_page.dart';
+import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../../data/models/map_models.dart';
 import '../providers/map_provider.dart';
@@ -265,6 +269,42 @@ class _MapPageState extends State<MapPage> {
     _showSnackBar('${created.fullName} added to Contacts & Map.');
   }
 
+  Future<void> _scanLeadQr(MapProvider provider) async {
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        fullscreenDialog: true,
+        builder: (_) => const QrScannerPage(),
+      ),
+    );
+    if (raw == null || !mounted) return;
+
+    final token = MapProvider.extractShareTokenFromQr(raw);
+    if (token == null || token.isEmpty) {
+      _showSnackBar('Unrecognized AIx Connect QR code.', isError: true);
+      return;
+    }
+
+    final ok = await provider.openSharedLeadByToken(token);
+    if (!mounted) return;
+    if (!ok) {
+      _showSnackBar(
+        provider.errorMessage ?? 'Lead not found for this QR code.',
+        isError: true,
+      );
+      return;
+    }
+    final opened = provider.selectedContact;
+    if (opened != null && opened.hasCoordinates) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _mapController.move(opened.latLng!, 15.0);
+        }
+      });
+    } else if (opened != null) {
+      _showSnackBar('${opened.fullName} loaded (no GPS coordinates yet).');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<MapProvider>();
@@ -285,6 +325,7 @@ class _MapPageState extends State<MapPage> {
           searchController: _searchController,
           pinCount: pins.length,
           totalCount: listItems.length,
+          onScanQrTap: () => _scanLeadQr(provider),
           onAddContactTap: () => _openAddContact(provider),
           onRefreshTap: () async {
             _lastAutoCenteredUserPos = null;
@@ -669,6 +710,28 @@ class _MapPageState extends State<MapPage> {
                     _showSnackBar('Exact pin & Google Maps link updated.');
                   }
                 },
+                onShowQr: selected.effectiveShareUrl.isNotEmpty
+                    ? () => showLeadQrSheet(
+                          context,
+                          fullName: selected.fullName,
+                          company: selected.company,
+                          plotAndArea: selected.plotAndAreaLabel,
+                          shareUrl: selected.effectiveShareUrl,
+                        )
+                    : null,
+                isSharedNotSaved: provider.isSharedLeadNotSaved(selected),
+                isSavingShared: provider.isSavingSharedLead,
+                onSaveSharedLead: () async {
+                  final saved = await provider.saveActiveSharedLead();
+                  if (!mounted) return;
+                  if (saved != null) {
+                    try {
+                      context.read<ContactsProvider>().loadContacts(force: true);
+                      context.read<DashboardProvider>().loadDashboard(force: true);
+                    } catch (_) {}
+                    _showSnackBar('${saved.fullName} saved to My Contacts!');
+                  }
+                },
               ),
             ),
           ),
@@ -883,6 +946,7 @@ class _MapControlsHeader extends StatelessWidget {
     required this.searchController,
     required this.pinCount,
     required this.totalCount,
+    required this.onScanQrTap,
     required this.onAddContactTap,
     required this.onRefreshTap,
   });
@@ -891,6 +955,7 @@ class _MapControlsHeader extends StatelessWidget {
   final TextEditingController searchController;
   final int pinCount;
   final int totalCount;
+  final VoidCallback onScanQrTap;
   final VoidCallback onAddContactTap;
   final VoidCallback onRefreshTap;
 
@@ -958,6 +1023,14 @@ class _MapControlsHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 2),
+              IconButton(
+                tooltip: 'Scan Lead QR',
+                icon: const Icon(
+                  Icons.qr_code_scanner_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                onPressed: onScanQrTap,
+              ),
               IconButton(
                 tooltip: 'Add contact manually',
                 icon: const Icon(
@@ -1168,6 +1241,10 @@ class _SelectedContactMapCard extends StatelessWidget {
     required this.onDirections,
     required this.onOpenGoogleMaps,
     required this.onLocate,
+    this.onShowQr,
+    this.isSharedNotSaved = false,
+    this.isSavingShared = false,
+    this.onSaveSharedLead,
   });
 
   final MapContact contact;
@@ -1179,6 +1256,10 @@ class _SelectedContactMapCard extends StatelessWidget {
   final VoidCallback onDirections;
   final VoidCallback onOpenGoogleMaps;
   final VoidCallback onLocate;
+  final VoidCallback? onShowQr;
+  final bool isSharedNotSaved;
+  final bool isSavingShared;
+  final VoidCallback? onSaveSharedLead;
 
   @override
   Widget build(BuildContext context) {
@@ -1241,6 +1322,17 @@ class _SelectedContactMapCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onShowQr != null)
+                  IconButton(
+                    tooltip: 'Card QR Code',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.qr_code_2_rounded,
+                      size: 20,
+                      color: AppColors.indigoPrimary,
+                    ),
+                    onPressed: onShowQr,
+                  ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close_rounded, size: 20),
@@ -1374,6 +1466,21 @@ class _SelectedContactMapCard extends StatelessWidget {
                   icon: const Icon(Icons.map_outlined, size: 16),
                   label: const Text('Open in Google Maps'),
                 ),
+                if (isSharedNotSaved && onSaveSharedLead != null)
+                  FilledButton.icon(
+                    onPressed: isSavingShared ? null : onSaveSharedLead,
+                    icon: isSavingShared
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.bookmark_add_outlined, size: 16),
+                    label: const Text('Save to My Contacts'),
+                  ),
               ],
             ),
           ],

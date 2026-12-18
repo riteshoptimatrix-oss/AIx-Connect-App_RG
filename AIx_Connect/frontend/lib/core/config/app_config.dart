@@ -16,5 +16,13 @@ class AppConfig {
     return defaultProductionApiBaseUrl;
   }
 
+  static String get publicBaseUrl {
+    final base = apiBaseUrl;
+    if (base.endsWith('/api/v1')) {
+      return base.substring(0, base.length - '/api/v1'.length);
+    }
+    return base;
+  }
+
   static const Duration connectTimeout = Duration(seconds: 60);
 }

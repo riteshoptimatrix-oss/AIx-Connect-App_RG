@@ -3,8 +3,9 @@ from contextlib import asynccontextmanager
 import logging
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -76,6 +77,19 @@ def create_app() -> FastAPI:
         db = mongodb.get_database()
         await db.client.admin.command("ping")
         return {"status": "ok", "database": "connected"}
+
+    @app.get("/lead/{share_token}", response_class=HTMLResponse, tags=["Shared QR Leads"])
+    async def public_shared_lead_page(share_token: str) -> HTMLResponse:
+        from app.api.v1.shared_leads import render_shared_lead_html
+
+        db = mongodb.get_database()
+        doc = await db["contacts"].find_one({"share_token": share_token.strip()})
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Shared lead not found.",
+            )
+        return render_shared_lead_html(doc)
 
     app.include_router(api_router, prefix="/api/v1")
     return app

@@ -1,5 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
+import '../../../../core/config/app_config.dart';
+
 enum MapViewMode { map, list }
 
 enum ListGroupingMode { areaWise, plotWise }
@@ -47,6 +49,8 @@ class MapContact {
     this.locationSource = '',
     this.distanceKm,
     this.isScannedCard = true,
+    this.shareToken = '',
+    this.shareUrl = '',
   });
 
   final String id;
@@ -68,6 +72,14 @@ class MapContact {
   final String locationSource;
   final double? distanceKm;
   final bool isScannedCard;
+  final String shareToken;
+  final String shareUrl;
+
+  String get effectiveShareUrl {
+    if (shareUrl.isNotEmpty) return shareUrl;
+    if (shareToken.isEmpty) return '';
+    return '${AppConfig.publicBaseUrl}/lead/$shareToken';
+  }
 
   bool get hasCoordinates => latitude != null && longitude != null;
 
@@ -111,6 +123,8 @@ class MapContact {
       locationSource: locationSource,
       distanceKm: distanceKm ?? this.distanceKm,
       isScannedCard: isScannedCard,
+      shareToken: shareToken,
+      shareUrl: shareUrl,
     );
   }
 
@@ -144,6 +158,8 @@ class MapContact {
       locationSource: (json['location_source'] ?? '').toString(),
       distanceKm: rawDist is num ? rawDist.toDouble() : null,
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
+      shareToken: (json['share_token'] ?? '').toString(),
+      shareUrl: (json['share_url'] ?? '').toString(),
     );
   }
 }

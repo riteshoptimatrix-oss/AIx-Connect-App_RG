@@ -11,6 +11,7 @@ import '../../../auth/presentation/widgets/brand_text_field.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../map/presentation/providers/map_provider.dart';
+import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../data/models/scan_card_models.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
@@ -463,6 +464,53 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   ),
                 ],
                 if (provider.extractedResult != null) ...[
+                  if (provider.savedContact != null &&
+                      provider.savedContact!.effectiveShareUrl.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Material(
+                      color: AppColors.surfaceWhite,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                          color: AppColors.indigoPrimary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.qr_code_2_rounded,
+                          color: AppColors.indigoPrimary,
+                          size: 28,
+                        ),
+                        title: Text(
+                          '${provider.savedContact!.fullName} Card QR Ready',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Share this QR so anyone can open it on the Map.',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        trailing: FilledButton.icon(
+                          onPressed: () {
+                            final saved = provider.savedContact!;
+                            showLeadQrSheet(
+                              context,
+                              fullName: saved.fullName,
+                              company: saved.company,
+                              plotAndArea: [saved.plotNo, saved.area]
+                                  .where((s) => s.isNotEmpty)
+                                  .join(' • '),
+                              shareUrl: saved.effectiveShareUrl,
+                            );
+                          },
+                          icon: const Icon(Icons.qr_code_rounded, size: 16),
+                          label: const Text('View QR'),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                   KeyedSubtree(
                     key: _extractedSectionKey,

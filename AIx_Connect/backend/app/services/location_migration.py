@@ -7,6 +7,7 @@ from typing import Any, Dict
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.database.mongodb import mongodb
+from app.models.contact import generate_share_token
 from app.services.location_service import (
     extract_plot_and_area,
     precision_rank,
@@ -32,6 +33,8 @@ async def migrate_contacts_schema(db: AsyncIOMotorDatabase) -> int:
             {"map_url": {"$exists": False}},
             {"location_precision": {"$exists": False}},
             {"location_source": {"$exists": False}},
+            {"share_token": {"$exists": False}},
+            {"share_token": ""},
             {"area": ""},
             {"plot_no": ""},
         ]
@@ -63,6 +66,8 @@ async def migrate_contacts_schema(db: AsyncIOMotorDatabase) -> int:
             updates["location_precision"] = ""
         if "location_source" not in doc:
             updates["location_source"] = ""
+        if not doc.get("share_token"):
+            updates["share_token"] = generate_share_token()
 
         if updates:
             updates["updated_at"] = datetime.now(timezone.utc)

@@ -107,5 +107,7 @@ class ScannedContactResponse(ScannedContactBase):
     raw_front_text: str = ""
     raw_back_text: str = ""
     is_scanned_card: bool = True
+    share_token: str = ""
+    share_url: str = ""
     created_at: datetime
     updated_at: datetime

@@ -1,3 +1,5 @@
+import '../../../../core/config/app_config.dart';
+
 class ScanCardExtractResult {
   const ScanCardExtractResult({
     this.fullName = '',
@@ -70,6 +72,8 @@ class SavedScannedContact {
     this.locationPrecision = '',
     this.locationSource = '',
     this.isScannedCard = true,
+    this.shareToken = '',
+    this.shareUrl = '',
     required this.createdAt,
     required this.updatedAt,
   });
@@ -92,7 +96,15 @@ class SavedScannedContact {
   final String locationPrecision;
   final String locationSource;
   final bool isScannedCard;
+  final String shareToken;
+  final String shareUrl;
   final DateTime createdAt;
+
+  String get effectiveShareUrl {
+    if (shareUrl.isNotEmpty) return shareUrl;
+    if (shareToken.isEmpty) return '';
+    return '${AppConfig.publicBaseUrl}/lead/$shareToken';
+  }
   final DateTime updatedAt;
 
   bool get hasCoordinates => latitude != null && longitude != null;
@@ -125,6 +137,8 @@ class SavedScannedContact {
       locationPrecision: (json['location_precision'] ?? '').toString(),
       locationSource: (json['location_source'] ?? '').toString(),
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
+      shareToken: (json['share_token'] ?? '').toString(),
+      shareUrl: (json['share_url'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ??

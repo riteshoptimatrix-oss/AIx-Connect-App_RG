@@ -682,4 +682,18 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  test('MapProvider extracts share token from HTTPS and custom QR URLs', () {
+    expect(
+      MapProvider.extractShareTokenFromQr(
+        'https://aix-connect-app-rg.onrender.com/lead/abc123XYZ_99',
+      ),
+      'abc123XYZ_99',
+    );
+    expect(
+      MapProvider.extractShareTokenFromQr('aixconnect://lead/tok_987654'),
+      'tok_987654',
+    );
+    expect(MapProvider.extractShareTokenFromQr('not a token!'), isNull);
+  });
 }

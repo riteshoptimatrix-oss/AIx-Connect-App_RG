@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +11,7 @@ import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../contacts/presentation/screens/contacts_page.dart';
 import '../../../dashboard/presentation/screens/home_dashboard_page.dart';
+import '../../../map/presentation/providers/map_provider.dart';
 import '../../../map/presentation/screens/map_page.dart';
 import '../../../profile/presentation/screens/profile_page.dart';
 import '../../../scan_card/presentation/screens/scan_card_page.dart';
@@ -24,11 +28,45 @@ class MainShellScreen extends StatefulWidget {
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _currentIndex;
   String? _mapAreaFilter;
+  StreamSubscription<Uri>? _linkSub;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
+    _initDeepLinks();
+  }
+
+  Future<void> _initDeepLinks() async {
+    try {
+      final appLinks = AppLinks();
+      final initialUri = await appLinks.getInitialLink();
+      if (initialUri != null && mounted) {
+        _handleIncomingUri(initialUri);
+      }
+      _linkSub = appLinks.uriLinkStream.listen((uri) {
+        if (mounted) {
+          _handleIncomingUri(uri);
+        }
+      });
+    } catch (_) {
+      // Ignore on platforms without deep link plugin support (e.g. widget tests)
+    }
+  }
+
+  Future<void> _handleIncomingUri(Uri uri) async {
+    final token = MapProvider.extractShareTokenFromQr(uri.toString());
+    if (token == null || token.isEmpty || !mounted) return;
+    setState(() {
+      _currentIndex = 1;
+    });
+    await context.read<MapProvider>().openSharedLeadByToken(token);
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
   }
 
   void _navigateToTab(int index) {

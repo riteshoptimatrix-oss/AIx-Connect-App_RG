@@ -1,7 +1,24 @@
 from datetime import datetime, timezone
+import secrets
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+
+from app.core.config import get_settings
+
+
+def generate_share_token() -> str:
+    """Generate a URL-safe unique token for card-wise QR lead sharing."""
+    return secrets.token_urlsafe(12)
+
+
+def build_lead_share_url(share_token: str) -> str:
+    """Build the canonical shareable URL encoded into a contact's QR code."""
+    token = (share_token or "").strip()
+    if not token:
+        return ""
+    base = get_settings().PUBLIC_APP_BASE_URL.rstrip("/")
+    return f"{base}/lead/{token}"
 
 
 def new_contact_document(
@@ -25,9 +42,11 @@ def new_contact_document(
     raw_back_text: str = "",
     is_scanned_card: bool = True,
     client_request_id: Optional[str] = None,
+    share_token: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Construct a MongoDB document for a saved/scanned contact."""
     now = datetime.now(timezone.utc)
+    resolved_token = (share_token or "").strip() or generate_share_token()
     return {
         "user_id": user_id,
         "full_name": full_name.strip(),
@@ -49,6 +68,7 @@ def new_contact_document(
         "raw_back_text": raw_back_text.strip(),
         "is_scanned_card": is_scanned_card,
         "client_request_id": client_request_id,
+        "share_token": resolved_token,
         "created_at": now,
         "updated_at": now,
     }
@@ -59,6 +79,7 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
     contact_id = doc["_id"]
     raw_lat = doc.get("latitude")
     raw_lng = doc.get("longitude")
+    share_token = str(doc.get("share_token") or "").strip()
     return {
         "id": str(contact_id) if isinstance(contact_id, ObjectId) else str(contact_id),
         "user_id": str(doc["user_id"]),
@@ -80,6 +101,8 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         "raw_front_text": doc.get("raw_front_text", ""),
         "raw_back_text": doc.get("raw_back_text", ""),
         "is_scanned_card": bool(doc.get("is_scanned_card", True)),
+        "share_token": share_token,
+        "share_url": build_lead_share_url(share_token),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
     }

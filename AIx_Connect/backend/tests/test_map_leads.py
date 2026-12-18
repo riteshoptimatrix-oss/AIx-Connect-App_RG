@@ -320,3 +320,86 @@ async def test_manual_contact_create_appears_on_map(
     assert items[0]["full_name"] == "Suresh Patel"
     assert items[0]["has_coordinates"] is True
 
+
+@pytest.mark.asyncio
+async def test_card_qr_share_token_lookup_and_save(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_nominatim(*args: Any, **kwargs: Any) -> tuple[float, float]:
+        return (23.0126, 72.5119)
+
+    monkeypatch.setattr(
+        "app.services.scan_card_service.geocode_with_nominatim",
+        _fake_nominatim,
+    )
+
+    owner_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Owner User",
+            "email": "qrowner@example.com",
+            "password": "Password123",
+        },
+    )
+    assert owner_reg.status_code == 201
+    owner_headers = {"Authorization": f"Bearer {owner_reg.json()['access_token']}"}
+
+    create_resp = await client.post(
+        "/api/v1/contacts",
+        headers=owner_headers,
+        json={
+            "full_name": "Neha Mehta",
+            "company": "Mehta Plastics",
+            "phone_numbers": ["+919825099887"],
+            "address": "Plot 21, Prahlad Nagar, Ahmedabad",
+            "client_request_id": "qr-001",
+        },
+    )
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    token = created["share_token"]
+    assert token
+    assert created["share_url"].endswith(f"/lead/{token}")
+
+    # Shared lead endpoint works cleanly for any QR scanner
+    shared_resp = await client.get(f"/api/v1/leads/shared/{token}")
+    assert shared_resp.status_code == 200
+    shared = shared_resp.json()
+    assert shared["full_name"] == "Neha Mehta"
+    assert shared["latitude"] == 23.0126
+
+    # Web fallback HTML page works
+    html_resp = await client.get(f"/lead/{token}")
+    assert html_resp.status_code == 200
+    assert f"aixconnect://lead/{token}" in html_resp.text
+
+    # Second user scanning the QR can save it to their contacts idempotently
+    scanner_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Scanner User",
+            "email": "qrscanner@example.com",
+            "password": "Password123",
+        },
+    )
+    assert scanner_reg.status_code == 201
+    scanner_headers = {"Authorization": f"Bearer {scanner_reg.json()['access_token']}"}
+
+    save_resp = await client.post(
+        f"/api/v1/leads/shared/{token}/save",
+        headers=scanner_headers,
+    )
+    assert save_resp.status_code == 201
+    saved = save_resp.json()
+    assert saved["full_name"] == "Neha Mehta"
+    assert saved["share_token"] != token
+
+    # Repeating save is idempotent
+    save_again = await client.post(
+        f"/api/v1/leads/shared/{token}/save",
+        headers=scanner_headers,
+    )
+    assert save_again.status_code == 201
+    assert save_again.json()["id"] == saved["id"]
+

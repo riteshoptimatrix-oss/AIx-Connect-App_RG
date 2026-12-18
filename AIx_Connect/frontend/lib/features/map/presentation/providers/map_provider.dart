@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../../core/network/api_exception.dart';
+import '../../../scan_card/data/models/scan_card_models.dart';
 import '../../data/models/map_models.dart';
 import '../../data/repositories/map_repository.dart';
 
@@ -47,6 +48,9 @@ class MapProvider extends ChangeNotifier {
   MapViewMode _viewMode = MapViewMode.map;
   ListGroupingMode _listGroupingMode = ListGroupingMode.areaWise;
   MapContact? _selectedContact;
+  MapContact? _sharedLeadContact;
+  bool _isResolvingSharedLead = false;
+  bool _isSavingSharedLead = false;
 
   bool get isLoading => _isLoading;
   bool get isEnriching => _isEnriching;
@@ -68,6 +72,16 @@ class MapProvider extends ChangeNotifier {
   MapViewMode get viewMode => _viewMode;
   ListGroupingMode get listGroupingMode => _listGroupingMode;
   MapContact? get selectedContact => _selectedContact;
+  MapContact? get sharedLeadContact => _sharedLeadContact;
+  bool get isResolvingSharedLead => _isResolvingSharedLead;
+  bool get isSavingSharedLead => _isSavingSharedLead;
+
+  bool isSharedLeadNotSaved(MapContact contact) {
+    if (_sharedLeadContact == null || _sharedLeadContact!.id != contact.id) {
+      return false;
+    }
+    return !_allContacts.any((c) => c.id == contact.id);
+  }
 
   List<String> get availableAreas => _availableAreas;
 
@@ -138,13 +152,21 @@ class MapProvider extends ChangeNotifier {
   /// contacts so none are hidden; when [filterWithinRadius] is enabled,
   /// filters to only pins inside the 7 km circle.
   List<MapContact> get mapPinContacts {
-    return filteredContacts.where((c) {
+    final base = filteredContacts.where((c) {
       if (!c.hasCoordinates) return false;
       if (_filterWithinRadius && _userPosition != null) {
         return isWithinRadius(c);
       }
       return true;
     }).toList();
+
+    final shared = _sharedLeadContact;
+    if (shared != null &&
+        shared.hasCoordinates &&
+        !base.any((c) => c.id == shared.id)) {
+      base.insert(0, shared);
+    }
+    return base;
   }
 
   int get withinRadiusCount {
@@ -350,6 +372,104 @@ class MapProvider extends ChangeNotifier {
       return false;
     } finally {
       _locatingContactId = null;
+      notifyListeners();
+    }
+  }
+
+  static String? extractShareTokenFromQr(String rawValue) {
+    final trimmed = rawValue.trim();
+    if (trimmed.isEmpty) return null;
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && (uri.hasScheme || trimmed.contains('/lead/'))) {
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      final leadIdx = segments.indexOf('lead');
+      if (leadIdx != -1 && leadIdx + 1 < segments.length) {
+        return segments[leadIdx + 1].trim();
+      }
+      if (uri.scheme == 'aixconnect' &&
+          uri.host == 'lead' &&
+          segments.isNotEmpty) {
+        return segments.first.trim();
+      }
+    }
+
+    if (RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  Future<bool> openSharedLeadByToken(String shareToken) async {
+    final token = shareToken.trim();
+    if (token.isEmpty) return false;
+
+    _errorMessage = null;
+    _viewMode = MapViewMode.map;
+
+    final localMatches = _allContacts.where((c) => c.shareToken == token);
+    if (localMatches.isNotEmpty) {
+      final match = localMatches.first;
+      _sharedLeadContact = null;
+      _selectedArea = null;
+      _selectedPlot = null;
+      _searchQuery = '';
+      _filterWithinRadius = false;
+      _selectedContact = match;
+      notifyListeners();
+      return true;
+    }
+
+    _isResolvingSharedLead = true;
+    notifyListeners();
+    try {
+      final lead = await repository.fetchSharedLead(token);
+      _selectedArea = null;
+      _selectedPlot = null;
+      _searchQuery = '';
+      _filterWithinRadius = false;
+      _sharedLeadContact = lead;
+      _selectedContact = lead;
+      return true;
+    } on ApiException catch (e) {
+      _errorMessage = e.message;
+      return false;
+    } catch (_) {
+      _errorMessage = 'Could not load lead from QR code.';
+      return false;
+    } finally {
+      _isResolvingSharedLead = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SavedScannedContact?> saveActiveSharedLead() async {
+    final shared = _sharedLeadContact;
+    if (shared == null || shared.shareToken.isEmpty || _isSavingSharedLead) {
+      return null;
+    }
+    _isSavingSharedLead = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final saved = await repository.saveSharedLead(shared.shareToken);
+      _sharedLeadContact = null;
+      await loadMapContacts(force: true);
+      final savedMatch = _allContacts.where((c) => c.id == saved.id);
+      if (savedMatch.isNotEmpty) {
+        _selectedContact = savedMatch.first;
+      }
+      return saved;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Unable to save shared lead right now.';
+      return null;
+    } finally {
+      _isSavingSharedLead = false;
       notifyListeners();
     }
   }

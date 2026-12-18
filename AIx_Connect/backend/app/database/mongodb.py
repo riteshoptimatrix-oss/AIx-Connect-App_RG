@@ -63,6 +63,12 @@ class MongoDBManager:
             [("user_id", ASCENDING), ("plot_no", ASCENDING)],
             name="idx_contacts_user_plot",
         )
+        await contacts.create_index(
+            [("share_token", ASCENDING)],
+            unique=True,
+            sparse=True,
+            name="uq_contacts_share_token",
+        )
         from app.services.location_migration import migrate_contacts_schema
 
         await migrate_contacts_schema(self.db)

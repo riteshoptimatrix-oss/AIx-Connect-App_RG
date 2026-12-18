@@ -1,5 +1,6 @@
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_exception.dart';
+import '../../../scan_card/data/models/scan_card_models.dart';
 import '../models/map_models.dart';
 
 class MapRepository {
@@ -99,5 +100,23 @@ class MapRepository {
       requiresAuth: true,
     );
     return MapContact.fromJson(json);
+  }
+
+  Future<MapContact> fetchSharedLead(String shareToken) async {
+    final encoded = Uri.encodeComponent(shareToken.trim());
+    final json = await apiClient.get(
+      '/leads/shared/$encoded',
+      requiresAuth: false,
+    );
+    return MapContact.fromJson(json);
+  }
+
+  Future<SavedScannedContact> saveSharedLead(String shareToken) async {
+    final encoded = Uri.encodeComponent(shareToken.trim());
+    final json = await apiClient.post(
+      '/leads/shared/$encoded/save',
+      requiresAuth: true,
+    );
+    return SavedScannedContact.fromJson(json);
   }
 }

@@ -8,6 +8,7 @@ import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../map/presentation/providers/map_provider.dart';
+import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../providers/contacts_provider.dart';
 import 'add_contact_page.dart';
@@ -390,6 +391,17 @@ class _ContactsPageState extends State<ContactsPage> {
                       return _ContactCard(
                         contact: contact,
                         onTap: () => _showContactDetails(contact),
+                        onShowQr: contact.effectiveShareUrl.isNotEmpty
+                            ? () => showLeadQrSheet(
+                                  context,
+                                  fullName: contact.fullName,
+                                  company: contact.company,
+                                  plotAndArea: [contact.plotNo, contact.area]
+                                      .where((s) => s.isNotEmpty)
+                                      .join(' • '),
+                                  shareUrl: contact.effectiveShareUrl,
+                                )
+                            : null,
                         onCopyPhone: contact.phoneNumbers.isNotEmpty
                             ? () => _copyValue(
                                   'Phone',
@@ -408,6 +420,18 @@ class _ContactsPageState extends State<ContactsPage> {
                             child: _ContactCard(
                               contact: contact,
                               onTap: () => _showContactDetails(contact),
+                              onShowQr: contact.effectiveShareUrl.isNotEmpty
+                                  ? () => showLeadQrSheet(
+                                        context,
+                                        fullName: contact.fullName,
+                                        company: contact.company,
+                                        plotAndArea: [
+                                          contact.plotNo,
+                                          contact.area,
+                                        ].where((s) => s.isNotEmpty).join(' • '),
+                                        shareUrl: contact.effectiveShareUrl,
+                                      )
+                                  : null,
                               onCopyPhone: contact.phoneNumbers.isNotEmpty
                                   ? () => _copyValue(
                                         'Phone',
@@ -433,11 +457,13 @@ class _ContactCard extends StatelessWidget {
   const _ContactCard({
     required this.contact,
     required this.onTap,
+    this.onShowQr,
     this.onCopyPhone,
   });
 
   final SavedScannedContact contact;
   final VoidCallback onTap;
+  final VoidCallback? onShowQr;
   final VoidCallback? onCopyPhone;
 
   @override
@@ -565,6 +591,17 @@ class _ContactCard extends StatelessWidget {
                         ),
                         onPressed: onCopyPhone,
                       ),
+                    if (onShowQr != null)
+                      IconButton(
+                        tooltip: 'Card QR Code',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.qr_code_2_rounded,
+                          size: 20,
+                          color: AppColors.indigoPrimary,
+                        ),
+                        onPressed: onShowQr,
+                      ),
                   ],
                 ),
               if (contact.email.isNotEmpty)
@@ -628,6 +665,23 @@ class _ContactDetailsPage extends StatelessWidget {
           ),
         ),
         actions: [
+          if (contact.effectiveShareUrl.isNotEmpty)
+            IconButton(
+              tooltip: 'Card QR Code',
+              icon: const Icon(
+                Icons.qr_code_2_rounded,
+                color: AppColors.indigoPrimary,
+              ),
+              onPressed: () => showLeadQrSheet(
+                context,
+                fullName: contact.fullName,
+                company: contact.company,
+                plotAndArea: [contact.plotNo, contact.area]
+                    .where((s) => s.isNotEmpty)
+                    .join(' • '),
+                shareUrl: contact.effectiveShareUrl,
+              ),
+            ),
           if (contact.isScannedCard)
             Padding(
               padding: const EdgeInsets.only(right: 14),
