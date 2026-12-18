@@ -99,8 +99,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    final receivedPending =
-        context.watch<ConnectionsProvider>().receivedPendingCount;
+    final connectionsProvider = context.watch<ConnectionsProvider>();
+    final receivedPending = connectionsProvider.receivedPendingCount;
+    final connectionsAlertCount =
+        receivedPending + connectionsProvider.unreadMessageNotificationCount;
 
     final pages = <Widget>[
       HomeDashboardPage(
@@ -241,16 +243,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
               ),
               NavigationDestination(
                 icon: Badge.count(
-                  count: receivedPending,
-                  isLabelVisible: receivedPending > 0,
+                  count: connectionsAlertCount,
+                  isLabelVisible: connectionsAlertCount > 0,
                   child: const Icon(
                     Icons.people_outline_rounded,
                     color: AppColors.textSecondary,
                   ),
                 ),
                 selectedIcon: Badge.count(
-                  count: receivedPending,
-                  isLabelVisible: receivedPending > 0,
+                  count: connectionsAlertCount,
+                  isLabelVisible: connectionsAlertCount > 0,
                   child: const Icon(
                     Icons.people_rounded,
                     color: AppColors.indigoPrimary,

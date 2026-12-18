@@ -139,6 +139,21 @@ class MongoDBManager:
             name="idx_messages_receiver_read",
         )
 
+        notifications = self.db["notifications"]
+        await notifications.create_index(
+            [("recipient_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_notifications_recipient_created",
+        )
+        await notifications.create_index(
+            [("recipient_id", ASCENDING), ("is_read", ASCENDING)],
+            name="idx_notifications_recipient_read",
+        )
+        await notifications.create_index(
+            [("recipient_id", ASCENDING), ("dedupe_key", ASCENDING)],
+            unique=True,
+            name="uq_notifications_recipient_dedupe",
+        )
+
     async def _backfill_user_usernames(self) -> None:
         if self.db is None:
             return

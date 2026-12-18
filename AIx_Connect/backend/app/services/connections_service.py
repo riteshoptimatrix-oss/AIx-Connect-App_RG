@@ -20,6 +20,11 @@ from app.models.connection import (
     new_connection_request_document,
     serialize_id,
 )
+from app.models.notification import (
+    NOTIFICATION_TYPE_CONNECTION_ACCEPTED,
+    NOTIFICATION_TYPE_CONNECTION_REJECTED,
+    NOTIFICATION_TYPE_CONNECTION_REQUEST,
+)
 from app.models.user import serialize_user_document
 from app.schemas.connection import (
     ConnectionItem,
@@ -31,6 +36,7 @@ from app.schemas.connection import (
     DiscoverUsersResponse,
     PublicUserProfile,
 )
+from app.services.notifications_service import NotificationsService
 from app.services.realtime_hub import realtime_hub
 
 
@@ -324,6 +330,12 @@ class ConnectionsService:
             ) from exc
 
         req_id = serialize_id(res.inserted_id)
+        sender_doc = await self.users.find_one(
+            {"_id": self._parse_object_id(sender_id, "sender ID")}
+        )
+        sender_name = str((sender_doc or {}).get("full_name") or "Someone")
+        sender_handle = str((sender_doc or {}).get("username") or "").strip()
+        preview_suffix = f" (@{sender_handle})" if sender_handle else ""
         await realtime_hub.emit_to_users(
             [target_id, sender_id],
             "connection_request_received",
@@ -332,6 +344,16 @@ class ConnectionsService:
                 "sender_id": sender_id,
                 "receiver_id": target_id,
             },
+        )
+        await NotificationsService(self.db).create_and_emit_notification(
+            recipient_id=target_id,
+            sender_id=sender_id,
+            notif_type=NOTIFICATION_TYPE_CONNECTION_REQUEST,
+            title=f"Connection request from {sender_name}",
+            message_preview=f"{sender_name}{preview_suffix} wants to connect with you.",
+            dedupe_key=f"conn_req:{req_id}",
+            request_id=req_id,
+            sender_doc=sender_doc,
         )
 
         return ConnectionRequestActionResponse(
@@ -422,15 +444,31 @@ class ConnectionsService:
             else None
         )
 
+        req_id_str = serialize_id(req_oid)
+        acceptor_doc = await self.users.find_one(
+            {"_id": self._parse_object_id(current_user_id, "acceptor ID")}
+        )
+        acceptor_name = str((acceptor_doc or {}).get("full_name") or "Someone")
         await realtime_hub.emit_to_users(
             [sender_id, current_user_id],
             "connection_accepted",
             {
-                "request_id": serialize_id(req_oid),
+                "request_id": req_id_str,
                 "connection_id": connection_id,
                 "sender_id": sender_id,
                 "receiver_id": current_user_id,
             },
+        )
+        await NotificationsService(self.db).create_and_emit_notification(
+            recipient_id=sender_id,
+            sender_id=current_user_id,
+            notif_type=NOTIFICATION_TYPE_CONNECTION_ACCEPTED,
+            title=f"{acceptor_name} accepted your connection request",
+            message_preview="You are now connected and can start a private chat.",
+            dedupe_key=f"conn_acc:{req_id_str}",
+            request_id=req_id_str,
+            connection_id=connection_id,
+            sender_doc=acceptor_doc,
         )
 
         return ConnectionRequestActionResponse(
@@ -472,14 +510,29 @@ class ConnectionsService:
         )
 
         sender_id = str(req_doc["sender_id"])
+        req_id_str = serialize_id(req_oid)
+        decliner_doc = await self.users.find_one(
+            {"_id": self._parse_object_id(current_user_id, "receiver ID")}
+        )
+        decliner_name = str((decliner_doc or {}).get("full_name") or "Someone")
         await realtime_hub.emit_to_users(
             [sender_id, current_user_id],
             "connection_rejected",
             {
-                "request_id": serialize_id(req_oid),
+                "request_id": req_id_str,
                 "sender_id": sender_id,
                 "receiver_id": current_user_id,
             },
+        )
+        await NotificationsService(self.db).create_and_emit_notification(
+            recipient_id=sender_id,
+            sender_id=current_user_id,
+            notif_type=NOTIFICATION_TYPE_CONNECTION_REJECTED,
+            title=f"{decliner_name} declined your connection request",
+            message_preview="Your connection request was declined.",
+            dedupe_key=f"conn_rej:{req_id_str}",
+            request_id=req_id_str,
+            sender_doc=decliner_doc,
         )
 
         return ConnectionRequestActionResponse(

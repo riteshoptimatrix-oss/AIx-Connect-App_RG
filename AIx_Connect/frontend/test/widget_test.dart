@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_map/flutter_map.dart';
@@ -559,6 +560,55 @@ class _TestConnectionsRepository extends ConnectionsRepository {
     );
     messages.add(msg);
     return msg;
+  }
+
+  final List<AppNotificationModel> notifications = [];
+
+  @override
+  Future<NotificationsListResult> fetchNotifications({
+    bool unreadOnly = false,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final items = unreadOnly
+        ? notifications.where((n) => !n.isRead).toList()
+        : List<AppNotificationModel>.from(notifications);
+    return NotificationsListResult(
+      items: items,
+      unreadCount: notifications.where((n) => !n.isRead).length,
+      totalCount: notifications.length,
+    );
+  }
+
+  @override
+  Future<NotificationMarkReadResult> markNotificationRead(
+    String notificationId,
+  ) async {
+    final idx = notifications.indexWhere((n) => n.id == notificationId);
+    final updated = notifications[idx].copyWith(
+      isRead: true,
+      readAt: DateTime.utc(2026, 12, 18),
+    );
+    notifications[idx] = updated;
+    return NotificationMarkReadResult(
+      notification: updated,
+      unreadCount: notifications.where((n) => !n.isRead).length,
+    );
+  }
+
+  @override
+  Future<int> markAllNotificationsRead() async {
+    int count = 0;
+    for (int i = 0; i < notifications.length; i++) {
+      if (!notifications[i].isRead) {
+        count++;
+        notifications[i] = notifications[i].copyWith(
+          isRead: true,
+          readAt: DateTime.utc(2026, 12, 18),
+        );
+      }
+    }
+    return count;
   }
 }
 
@@ -1499,5 +1549,181 @@ void main() {
     expect(find.text('Call'), findsOneWidget);
     expect(find.text('Visit Website'), findsOneWidget);
     expect(find.text('View Location on Google Maps'), findsOneWidget);
+  });
+
+  testWidgets('Connections notifications bell badge, realtime updates, read/unread, and tap navigation',
+      (tester) async {
+    final storage = _InMemorySecureStorage();
+    final testUser = UserModel(
+      id: 'user-123',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@example.com',
+      username: 'riteshg',
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authProvider = AuthProvider(
+      authRepository: _TestAuthRepository(storage, restoredUser: testUser),
+    );
+    await authProvider.initializeSession();
+
+    final connRepo = _TestConnectionsRepository(storage);
+    const bob = PublicUserProfile(
+      id: 'user-b',
+      fullName: 'Bob Mehta',
+      username: 'bobm',
+      relationshipStatus: 'CONNECTED',
+      connectionId: 'conn-001',
+    );
+    connRepo.users[0] = bob;
+    connRepo.accepted.add(
+      ConnectionItemModel(
+        id: 'conn-001',
+        connectedAt: DateTime.utc(2026, 12, 18),
+        user: bob,
+      ),
+    );
+    connRepo.notifications.addAll([
+      AppNotificationModel(
+        id: 'notif-msg-1',
+        recipientId: 'user-123',
+        senderId: 'user-b',
+        senderName: 'Bob Mehta',
+        senderUsername: 'bobm',
+        type: 'new_message',
+        title: 'New message from Bob Mehta',
+        messagePreview: 'Hey, did you review our quotation?',
+        conversationId: 'conv-001',
+        isRead: false,
+        createdAt: DateTime.now().toUtc(),
+      ),
+      AppNotificationModel(
+        id: 'notif-req-1',
+        recipientId: 'user-123',
+        senderId: 'user-c',
+        senderName: 'Priya Desai',
+        senderUsername: 'priyad',
+        type: 'connection_request',
+        title: 'Connection request from Priya Desai',
+        messagePreview: 'Priya Desai (@priyad) wants to connect with you.',
+        requestId: 'req-c1',
+        isRead: false,
+        createdAt: DateTime.now().toUtc().subtract(const Duration(minutes: 3)),
+      ),
+    ]);
+    final connProvider = ConnectionsProvider(
+      repository: connRepo,
+      enableRealtime: false,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<DashboardProvider>(
+            create: (_) => DashboardProvider(
+              repository: _UnavailableDashboardRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>(
+            create: (_) =>
+                ContactsProvider(repository: _TestContactsRepository(storage)),
+          ),
+          ChangeNotifierProvider<ScanCardProvider>(
+            create: (_) => ScanCardProvider(
+              repository: _TestScanCardRepository(
+                storage,
+                _TestContactsRepository(storage),
+              ),
+            ),
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>.value(value: connProvider),
+          ChangeNotifierProvider<MapProvider>(
+            create: (_) => MapProvider(
+              repository: _TestMapRepository(storage),
+              locationFetcher: () async => const UserLocationOutcome(
+                status: UserLocationStatus.denied,
+                message: 'Denied',
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShellScreen(initialIndex: 4)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(connProvider.unreadNotificationCount, 2);
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 unread notifications'), findsOneWidget);
+    expect(find.text('New message from Bob Mehta'), findsOneWidget);
+    expect(find.text('Hey, did you review our quotation?'), findsOneWidget);
+    expect(find.text('Connection request from Priya Desai'), findsOneWidget);
+
+    // Real-time incoming notification while panel is open increments count instantly
+    connRepo.notifications.insert(
+      0,
+      AppNotificationModel(
+        id: 'notif-acc-live',
+        recipientId: 'user-123',
+        senderId: 'user-d',
+        senderName: 'Karan Shah',
+        senderUsername: 'karans',
+        type: 'connection_accepted',
+        title: 'Karan Shah accepted your connection request',
+        messagePreview: 'You are now connected and can start a private chat.',
+        connectionId: 'conn-d1',
+        isRead: false,
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+    connProvider.processRealtimeMessage(
+      jsonEncode({
+        'type': 'notification_created',
+        'payload': {
+          'unread_count': 3,
+          'notification': {
+            'id': 'notif-acc-live',
+            'recipient_id': 'user-123',
+            'sender_id': 'user-d',
+            'sender_name': 'Karan Shah',
+            'sender_username': 'karans',
+            'type': 'connection_accepted',
+            'title': 'Karan Shah accepted your connection request',
+            'message_preview':
+                'You are now connected and can start a private chat.',
+            'connection_id': 'conn-d1',
+            'is_read': false,
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          },
+        },
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 unread notifications'), findsOneWidget);
+    expect(find.text('Karan Shah accepted your connection request'), findsOneWidget);
+
+    // Tapping a message notification marks it read and navigates to PrivateChatPage
+    await tester.tap(find.text('New message from Bob Mehta'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PrivateChatPage), findsOneWidget);
+    expect(find.text('Say hello to Bob Mehta!'), findsOneWidget);
+    expect(connProvider.unreadNotificationCount, 2);
+
+    // Navigate back and mark all remaining notifications read
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mark all read'));
+    await tester.pumpAndSettle();
+    expect(connProvider.unreadNotificationCount, 0);
+    expect(find.text('All caught up'), findsOneWidget);
   });
 }

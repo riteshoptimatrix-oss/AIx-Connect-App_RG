@@ -187,4 +187,35 @@ class ConnectionsRepository {
     );
     return ChatMessageModel.fromJson(json);
   }
+
+  Future<NotificationsListResult> fetchNotifications({
+    bool unreadOnly = false,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final json = await apiClient.get(
+      '/notifications?unread_only=$unreadOnly&limit=$limit&offset=$offset',
+      requiresAuth: true,
+    );
+    return NotificationsListResult.fromJson(json);
+  }
+
+  Future<NotificationMarkReadResult> markNotificationRead(
+    String notificationId,
+  ) async {
+    final encoded = Uri.encodeComponent(notificationId);
+    final json = await apiClient.post(
+      '/notifications/$encoded/read',
+      requiresAuth: true,
+    );
+    return NotificationMarkReadResult.fromJson(json);
+  }
+
+  Future<int> markAllNotificationsRead() async {
+    final json = await apiClient.post(
+      '/notifications/read-all',
+      requiresAuth: true,
+    );
+    return (json['marked_count'] as num?)?.toInt() ?? 0;
+  }
 }

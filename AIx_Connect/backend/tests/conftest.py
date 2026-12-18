@@ -28,12 +28,28 @@ async def client() -> AsyncIterator[AsyncClient]:
     app = create_app()
     async with LifespanManager(app) as manager:
         db = mongodb.get_database()
-        await db["users"].delete_many({})
-        await db["revoked_tokens"].delete_many({})
-        await db["contacts"].delete_many({})
+        for col_name in (
+            "users",
+            "revoked_tokens",
+            "contacts",
+            "connection_requests",
+            "connections",
+            "conversations",
+            "messages",
+            "notifications",
+        ):
+            await db[col_name].delete_many({})
         transport = ASGITransport(app=manager.app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
             yield ac
-        await db["users"].delete_many({})
-        await db["revoked_tokens"].delete_many({})
-        await db["contacts"].delete_many({})
+        for col_name in (
+            "users",
+            "revoked_tokens",
+            "contacts",
+            "connection_requests",
+            "connections",
+            "conversations",
+            "messages",
+            "notifications",
+        ):
+            await db[col_name].delete_many({})

@@ -8,6 +8,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../data/models/connection_models.dart';
 import '../providers/connections_provider.dart';
+import '../widgets/connections_notifications_panel.dart';
 import 'private_chat_page.dart';
 
 class ConnectionsPage extends StatefulWidget {
@@ -44,9 +45,10 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     if (widget.isActive && !_lastActive) {
       _lastActive = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          context.read<ConnectionsProvider>().refreshAll(force: true);
-        }
+        if (!mounted) return;
+        final provider = context.read<ConnectionsProvider>();
+        provider.refreshAll(force: true);
+        provider.loadNotifications(silent: true);
       });
     } else if (!widget.isActive) {
       _lastActive = false;
@@ -209,6 +211,50 @@ class _ConnectionsPageState extends State<ConnectionsPage>
         _isOpeningChat = false;
       }
     }
+  }
+
+  Future<void> _openNotificationsPanel() async {
+    await showConnectionsNotificationsPanel(
+      context,
+      onNotificationSelected: _handleNotificationTap,
+    );
+  }
+
+  Future<void> _handleNotificationTap(AppNotificationModel notif) async {
+    if (!mounted) return;
+    final provider = context.read<ConnectionsProvider>();
+
+    if (notif.isMessageNotification) {
+      final matchingConn = provider.connections
+          .where((c) => c.user.id == notif.senderId)
+          .toList();
+      final targetUser = matchingConn.isNotEmpty
+          ? matchingConn.first.user
+          : PublicUserProfile(
+              id: notif.senderId,
+              fullName: notif.senderName,
+              username: notif.senderUsername,
+              avatarUrl: notif.senderAvatarUrl,
+              relationshipStatus: 'CONNECTED',
+              connectionId: notif.connectionId,
+            );
+      await _openPrivateChat(targetUser);
+      return;
+    }
+
+    if (notif.isConnectionRequestNotification) {
+      _tabController.animateTo(1);
+      await provider.refreshAll(force: true);
+      return;
+    }
+
+    if (notif.isAcceptedNotification) {
+      _tabController.animateTo(0);
+      await provider.refreshAll(force: true);
+      return;
+    }
+
+    _tabController.animateTo(3);
   }
 
   Future<bool> _confirmAction({
@@ -475,9 +521,26 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                           ),
                         ),
                         IconButton(
+                          tooltip: 'Notifications',
+                          onPressed: _openNotificationsPanel,
+                          icon: Badge.count(
+                            count: provider.unreadNotificationCount,
+                            isLabelVisible:
+                                provider.unreadNotificationCount > 0,
+                            backgroundColor: AppColors.magentaRose,
+                            child: Icon(
+                              provider.unreadNotificationCount > 0
+                                  ? Icons.notifications_active_rounded
+                                  : Icons.notifications_none_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        IconButton(
                           tooltip: 'Refresh network',
                           onPressed: () {
                             provider.refreshAll(force: true);
+                            provider.loadNotifications(silent: true);
                             provider.searchUsers(
                               query: _searchController.text,
                               reset: true,

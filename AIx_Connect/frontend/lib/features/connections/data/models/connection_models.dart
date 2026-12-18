@@ -295,3 +295,135 @@ class ChatMessagesResult {
     );
   }
 }
+
+class AppNotificationModel {
+  const AppNotificationModel({
+    required this.id,
+    required this.recipientId,
+    required this.senderId,
+    required this.senderName,
+    this.senderUsername = '',
+    this.senderAvatarUrl = '',
+    required this.type,
+    required this.title,
+    this.messagePreview = '',
+    this.conversationId,
+    this.requestId,
+    this.connectionId,
+    this.isRead = false,
+    this.readAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String recipientId;
+  final String senderId;
+  final String senderName;
+  final String senderUsername;
+  final String senderAvatarUrl;
+  final String type; // new_message, connection_request, connection_accepted, connection_rejected
+  final String title;
+  final String messagePreview;
+  final String? conversationId;
+  final String? requestId;
+  final String? connectionId;
+  final bool isRead;
+  final DateTime? readAt;
+  final DateTime createdAt;
+
+  bool get isMessageNotification => type == 'new_message';
+  bool get isConnectionRequestNotification => type == 'connection_request';
+  bool get isAcceptedNotification => type == 'connection_accepted';
+  bool get isRejectedNotification => type == 'connection_rejected';
+
+  AppNotificationModel copyWith({bool? isRead, DateTime? readAt}) {
+    return AppNotificationModel(
+      id: id,
+      recipientId: recipientId,
+      senderId: senderId,
+      senderName: senderName,
+      senderUsername: senderUsername,
+      senderAvatarUrl: senderAvatarUrl,
+      type: type,
+      title: title,
+      messagePreview: messagePreview,
+      conversationId: conversationId,
+      requestId: requestId,
+      connectionId: connectionId,
+      isRead: isRead ?? this.isRead,
+      readAt: readAt ?? this.readAt,
+      createdAt: createdAt,
+    );
+  }
+
+  factory AppNotificationModel.fromJson(Map<String, dynamic> json) {
+    return AppNotificationModel(
+      id: (json['id'] ?? '').toString(),
+      recipientId: (json['recipient_id'] ?? '').toString(),
+      senderId: (json['sender_id'] ?? '').toString(),
+      senderName: (json['sender_name'] ?? 'User').toString(),
+      senderUsername: (json['sender_username'] ?? '').toString(),
+      senderAvatarUrl: (json['sender_avatar_url'] ?? '').toString(),
+      type: (json['type'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      messagePreview: (json['message_preview'] ?? '').toString(),
+      conversationId: json['conversation_id']?.toString(),
+      requestId: json['request_id']?.toString(),
+      connectionId: json['connection_id']?.toString(),
+      isRead: json['is_read'] as bool? ?? false,
+      readAt: json['read_at'] != null
+          ? DateTime.tryParse(json['read_at'].toString())
+          : null,
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class NotificationsListResult {
+  const NotificationsListResult({
+    required this.items,
+    this.unreadCount = 0,
+    this.totalCount = 0,
+  });
+
+  final List<AppNotificationModel> items;
+  final int unreadCount;
+  final int totalCount;
+
+  factory NotificationsListResult.fromJson(Map<String, dynamic> json) {
+    final raw = json['items'];
+    final items = raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(AppNotificationModel.fromJson)
+            .toList()
+        : <AppNotificationModel>[];
+    return NotificationsListResult(
+      items: items,
+      unreadCount: (json['unread_count'] as num?)?.toInt() ??
+          items.where((n) => !n.isRead).length,
+      totalCount: (json['total_count'] as num?)?.toInt() ?? items.length,
+    );
+  }
+}
+
+class NotificationMarkReadResult {
+  const NotificationMarkReadResult({
+    required this.notification,
+    required this.unreadCount,
+  });
+
+  final AppNotificationModel notification;
+  final int unreadCount;
+
+  factory NotificationMarkReadResult.fromJson(Map<String, dynamic> json) {
+    return NotificationMarkReadResult(
+      notification: AppNotificationModel.fromJson(
+        (json['notification'] as Map<String, dynamic>?) ?? const {},
+      ),
+      unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

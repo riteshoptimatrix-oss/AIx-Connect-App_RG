@@ -29,6 +29,11 @@ class ConnectionsProvider extends ChangeNotifier {
   List<ConnectionRequestModel> _sentRequests = const [];
   ConnectionsSummaryModel _summary = const ConnectionsSummaryModel();
 
+  List<AppNotificationModel> _notifications = const [];
+  int _unreadNotificationCount = 0;
+  bool _isLoadingNotifications = false;
+  bool _notificationsLoaded = false;
+
   bool _isLoadingData = false;
   bool _hasLoaded = false;
   bool _sessionExpired = false;
@@ -53,10 +58,14 @@ class ConnectionsProvider extends ChangeNotifier {
       StreamController<ChatMessageModel>.broadcast();
   final StreamController<String> _removedConnectionController =
       StreamController<String>.broadcast();
+  final StreamController<AppNotificationModel> _incomingNotificationController =
+      StreamController<AppNotificationModel>.broadcast();
 
   Stream<ChatMessageModel> get incomingMessages =>
       _incomingMessageController.stream;
   Stream<String> get removedConnections => _removedConnectionController.stream;
+  Stream<AppNotificationModel> get incomingNotifications =>
+      _incomingNotificationController.stream;
 
   List<PublicUserProfile> get discoverUsers => _discoverUsers;
   bool get hasMoreDiscover => _hasMoreDiscover;
@@ -68,6 +77,14 @@ class ConnectionsProvider extends ChangeNotifier {
   List<ConnectionRequestModel> get receivedRequests => _receivedRequests;
   List<ConnectionRequestModel> get sentRequests => _sentRequests;
   ConnectionsSummaryModel get summary => _summary;
+
+  List<AppNotificationModel> get notifications => _notifications;
+  int get unreadNotificationCount => _unreadNotificationCount;
+  bool get isLoadingNotifications => _isLoadingNotifications;
+  bool get notificationsLoaded => _notificationsLoaded;
+  int get unreadMessageNotificationCount => _notifications
+      .where((n) => !n.isRead && n.isMessageNotification)
+      .length;
 
   bool get isLoadingData => _isLoadingData;
   bool get hasLoaded => _hasLoaded;
@@ -89,6 +106,7 @@ class ConnectionsProvider extends ChangeNotifier {
     await Future.wait([
       refreshAll(force: !_hasLoaded),
       searchUsers(query: _searchQuery, reset: true),
+      loadNotifications(silent: true),
     ]);
     await connectRealtime();
   }
@@ -156,6 +174,9 @@ class ConnectionsProvider extends ChangeNotifier {
     _wsChannel = null;
   }
 
+  @visibleForTesting
+  void processRealtimeMessage(dynamic raw) => _handleRealtimeEvent(raw);
+
   void _handleRealtimeEvent(dynamic raw) {
     if (raw is! String || raw.isEmpty) return;
     try {
@@ -167,6 +188,35 @@ class ConnectionsProvider extends ChangeNotifier {
 
       if (type == 'chat_message') {
         _incomingMessageController.add(ChatMessageModel.fromJson(payload));
+      } else if (type == 'notification_created') {
+        final rawNotif = payload['notification'];
+        if (rawNotif is Map<String, dynamic>) {
+          final notif = AppNotificationModel.fromJson(rawNotif);
+          if (notif.id.isNotEmpty &&
+              !_notifications.any((existing) => existing.id == notif.id)) {
+            _notifications = [notif, ..._notifications];
+          }
+          _unreadNotificationCount = (payload['unread_count'] as num?)?.toInt() ??
+              _notifications.where((n) => !n.isRead).length;
+          _notificationsLoaded = true;
+          _incomingNotificationController.add(notif);
+          notifyListeners();
+        }
+      } else if (type == 'notification_read') {
+        final notifId = (payload['notification_id'] ?? '').toString();
+        if (notifId.isNotEmpty) {
+          _notifications = _notifications
+              .map((n) => n.id == notifId ? n.copyWith(isRead: true) : n)
+              .toList();
+        }
+        _unreadNotificationCount = (payload['unread_count'] as num?)?.toInt() ??
+            _notifications.where((n) => !n.isRead).length;
+        notifyListeners();
+      } else if (type == 'notifications_all_read') {
+        _notifications =
+            _notifications.map((n) => n.copyWith(isRead: true)).toList();
+        _unreadNotificationCount = 0;
+        notifyListeners();
       } else if (type == 'connection_removed') {
         final otherId = (payload['other_user_id'] ?? '').toString();
         final removedBy = (payload['removed_by'] ?? '').toString();
@@ -227,6 +277,74 @@ class ConnectionsProvider extends ChangeNotifier {
       _summary = await repository.fetchSummary();
       notifyListeners();
     } catch (_) {}
+  }
+
+  Future<void> loadNotifications({bool silent = false}) async {
+    if (_isLoadingNotifications) return;
+    if (!silent) {
+      _isLoadingNotifications = true;
+      notifyListeners();
+    }
+    try {
+      final res = await repository.fetchNotifications();
+      _notifications = res.items;
+      _unreadNotificationCount = res.unreadCount;
+      _notificationsLoaded = true;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      if (!silent) _errorMessage = e.message;
+    } catch (_) {
+      if (!silent) {
+        _errorMessage = 'Unable to load notifications right now.';
+      }
+    } finally {
+      _isLoadingNotifications = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    final idx = _notifications.indexWhere((n) => n.id == notificationId);
+    if (idx >= 0 && _notifications[idx].isRead) return;
+
+    try {
+      final res = await repository.markNotificationRead(notificationId);
+      _notifications = _notifications
+          .map((n) => n.id == notificationId ? res.notification : n)
+          .toList();
+      _unreadNotificationCount = res.unreadCount;
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _errorMessage = e.message;
+      notifyListeners();
+    } catch (_) {
+      _errorMessage = 'Could not mark notification as read.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (_unreadNotificationCount == 0 &&
+        _notifications.every((n) => n.isRead)) {
+      return;
+    }
+    try {
+      await repository.markAllNotificationsRead();
+      final now = DateTime.now().toUtc();
+      _notifications = _notifications
+          .map((n) => n.copyWith(isRead: true, readAt: n.readAt ?? now))
+          .toList();
+      _unreadNotificationCount = 0;
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) _sessionExpired = true;
+      _errorMessage = e.message;
+      notifyListeners();
+    } catch (_) {
+      _errorMessage = 'Could not mark all notifications as read.';
+      notifyListeners();
+    }
   }
 
   Future<void> searchUsers({String? query, bool reset = true}) async {
@@ -472,6 +590,7 @@ class ConnectionsProvider extends ChangeNotifier {
     disconnectRealtime();
     _incomingMessageController.close();
     _removedConnectionController.close();
+    _incomingNotificationController.close();
     super.dispose();
   }
 }

@@ -15,6 +15,7 @@ from app.models.connection import (
     new_message_document,
     serialize_id,
 )
+from app.models.notification import NOTIFICATION_TYPE_NEW_MESSAGE
 from app.models.user import serialize_user_document
 from app.schemas.connection import (
     ChatConversationResponse,
@@ -23,6 +24,7 @@ from app.schemas.connection import (
     ChatMessagesResponse,
     PublicUserProfile,
 )
+from app.services.notifications_service import NotificationsService
 from app.services.realtime_hub import realtime_hub
 
 
@@ -351,5 +353,17 @@ class ChatService:
                 "content": cleaned,
                 "created_at": now.isoformat(),
             },
+        )
+        sender_doc = await self.users.find_one({"_id": self._parse_object_id(current_user_id, "user ID")})
+        sender_name = str((sender_doc or {}).get("full_name") or "Someone")
+        await NotificationsService(self.db).create_and_emit_notification(
+            recipient_id=other_id,
+            sender_id=current_user_id,
+            notif_type=NOTIFICATION_TYPE_NEW_MESSAGE,
+            title=f"New message from {sender_name}",
+            message_preview=cleaned[:160],
+            dedupe_key=f"msg:{msg_id}",
+            conversation_id=conv_id,
+            sender_doc=sender_doc,
         )
         return item
