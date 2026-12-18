@@ -272,6 +272,7 @@ async def get_map_contacts(
 )
 async def enrich_all_map_contacts(
     run_playwright: bool = Query(default=False),
+    force: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
     db: AsyncIOMotorDatabase = Depends(get_database),
@@ -282,6 +283,7 @@ async def enrich_all_map_contacts(
         user_id=current_user.id,
         run_nominatim=True,
         run_playwright=run_playwright,
+        force=force,
         limit=limit,
     )
     return EnrichContactsResponse(updated_count=updated)

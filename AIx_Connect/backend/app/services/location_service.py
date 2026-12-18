@@ -46,6 +46,25 @@ _LANDMARK_RE = re.compile(
     re.IGNORECASE,
 )
 _IGNORED_AREA_TOKENS = {"india", "usa", "uk", "united states", "u.s.a", "u.k"}
+_STATE_TOKENS = {
+    "gujarat",
+    "maharashtra",
+    "rajasthan",
+    "karnataka",
+    "delhi",
+    "tamil nadu",
+    "uttar pradesh",
+    "madhya pradesh",
+    "telangana",
+    "andhra pradesh",
+    "kerala",
+    "punjab",
+    "haryana",
+    "west bengal",
+    "bihar",
+    "odisha",
+    "goa",
+}
 
 _GOOGLE_MAPS_URL_RE = re.compile(
     r"https?://(?:www\.)?(?:google\.[a-z.]+/maps[^\s\"'<>)\]]*|maps\.google\.[a-z.]+[^\s\"'<>)\]]*|maps\.app\.goo\.gl/[^\s\"'<>)\]]+|goo\.gl/maps/[^\s\"'<>)\]]+)",
@@ -60,20 +79,35 @@ _COORDS_LINE_RE = re.compile(
 _GENERIC_COORDS_RE = re.compile(r"\b(-?\d{1,2}\.\d{3,8})\s*,\s*(-?\d{1,3}\.\d{3,8})\b")
 
 
+def _split_address_segments(address: str) -> List[str]:
+    """Split an address on commas, newlines, and landmark sentence dots."""
+    normalized = _normalize_spacing_for_geocoding((address or "").replace("\n", ", "))
+    # Split ". " boundaries (except abbreviations like "Opp.", "No.", "St.", "Rd.", "Dr.", "Nr.")
+    normalized = re.sub(
+        r"(?<!\bOpp)(?<!\bNo)(?<!\bSt)(?<!\bRd)(?<!\bDr)(?<!\bNr)\.\s+",
+        ", ",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    return [seg.strip() for seg in normalized.split(",") if seg.strip()]
+
+
 def extract_plot_and_area(
     address: str,
     existing_area: str = "",
     existing_plot_no: str = "",
 ) -> Tuple[str, str]:
     """Extract plot_no and area from an address when not already set."""
-    cleaned_address = " ".join((address or "").replace("\n", ", ").split())
+    cleaned_address = _normalize_spacing_for_geocoding(
+        (address or "").replace("\n", ", ")
+    )
     plot_no = " ".join((existing_plot_no or "").split())
     area = " ".join((existing_area or "").split())
 
     if not cleaned_address:
         return area, plot_no
 
-    raw_segments = [seg.strip() for seg in cleaned_address.split(",") if seg.strip()]
+    raw_segments = _split_address_segments(cleaned_address)
 
     # 1. Extract plot_no
     if not plot_no:
@@ -84,35 +118,38 @@ def extract_plot_and_area(
                 keyword = "Plot"
             value = explicit.group(2).strip().rstrip(".,")
             plot_no = f"{keyword} {value}"
-        elif raw_segments:
-            first_seg = raw_segments[0].strip()
-            if _LEADING_UNIT_RE.match(first_seg) and not re.match(r"^\d{5,6}$", first_seg):
-                plot_no = first_seg
+        else:
+            for seg in raw_segments:
+                token = seg.strip()
+                if _LEADING_UNIT_RE.match(token) and not re.match(r"^\d{5,6}$", token):
+                    plot_no = token
+                    break
 
     # 2. Extract area
     if not area:
         meaningful: List[str] = []
         plot_lower = plot_no.lower()
-        for idx, seg in enumerate(raw_segments):
+        for seg in raw_segments:
             no_pin = _PIN_RE.sub("", seg).strip(" ,.-")
             if not no_pin:
                 continue
             no_pin_lower = no_pin.lower()
-            if no_pin_lower in _IGNORED_AREA_TOKENS:
+            if no_pin_lower in _IGNORED_AREA_TOKENS or no_pin_lower in _STATE_TOKENS:
                 continue
-            if plot_no and (
-                no_pin_lower == plot_lower
-                or (idx == 0 and no_pin_lower in plot_lower)
-            ):
+            if plot_no and (no_pin_lower == plot_lower or no_pin_lower in plot_lower):
                 continue
             if _LANDMARK_RE.match(no_pin):
                 continue
             if _PLOT_EXPLICIT_RE.fullmatch(no_pin):
                 continue
-            # Strip embedded plot prefix if present inside segment (e.g. "Plot 42 Vatva")
             stripped_plot = _PLOT_EXPLICIT_RE.sub("", no_pin).strip(" ,.-")
             candidate = stripped_plot if stripped_plot else no_pin
-            if candidate and candidate.lower() not in _IGNORED_AREA_TOKENS:
+            cand_lower = candidate.lower()
+            if (
+                candidate
+                and cand_lower not in _IGNORED_AREA_TOKENS
+                and cand_lower not in _STATE_TOKENS
+            ):
                 meaningful.append(candidate)
 
         if len(meaningful) >= 2:
@@ -155,37 +192,57 @@ def extract_coords_from_text(text: str) -> Optional[Tuple[float, float]]:
 
 def _build_nominatim_queries(address: str, area: str = "", company: str = "") -> List[str]:
     queries: List[str] = []
+
+    def _add(q: str) -> None:
+        cleaned_q = " ".join(q.split()).strip(" ,.-")
+        if cleaned_q and cleaned_q not in queries:
+            queries.append(cleaned_q)
+
     cleaned = _normalize_spacing_for_geocoding((address or "").replace("\n", ", "))
     if cleaned:
-        queries.append(cleaned)
-        parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+        _add(cleaned)
+        parts = _split_address_segments(cleaned)
         filtered_parts = [
             _PIN_RE.sub("", p).strip(" ,.-")
             for p in parts
-            if not _LANDMARK_RE.match(p) and not _LEADING_UNIT_RE.match(p)
+            if not _LANDMARK_RE.match(p)
+            and not _LEADING_UNIT_RE.match(p)
+            and not _PLOT_EXPLICIT_RE.fullmatch(p)
         ]
-        filtered_parts = [p for p in filtered_parts if p]
+        filtered_parts = [
+            p
+            for p in filtered_parts
+            if p and p.lower() not in _IGNORED_AREA_TOKENS
+        ]
+
+        # Separate non-state parts so we query street/locality + city BEFORE bare city/state
+        non_state = [p for p in filtered_parts if p.lower() not in _STATE_TOKENS]
         if filtered_parts:
-            simplified = ", ".join(filtered_parts)
-            if simplified not in queries:
-                queries.append(simplified)
-            if len(filtered_parts) >= 2:
-                tail = ", ".join(filtered_parts[-2:])
-                if tail not in queries:
-                    queries.append(tail)
-            last_city = filtered_parts[-1]
-            if last_city and last_city not in queries:
-                queries.append(last_city)
+            _add(", ".join(filtered_parts))
+        if len(non_state) >= 3:
+            _add(", ".join(non_state[-3:]))
+        if len(non_state) >= 2:
+            city = non_state[-1]
+            # Try street/road + city (e.g. "Corporate Rd, Ahmedabad" or "Anand Nagar Road, Ahmedabad")
+            for seg in non_state[:-1]:
+                if re.search(r"\b(road|rd|street|st|marg|nagar|gidc|estate|phase|sector|circle|cross)\b", seg, re.IGNORECASE):
+                    _add(f"{seg}, {city}")
+            # Locality + city (e.g. "Prahlad Nagar, Ahmedabad")
+            _add(", ".join(non_state[-2:]))
+            for seg in reversed(non_state[:-2]):
+                _add(f"{seg}, {city}")
+        if len(filtered_parts) >= 2:
+            _add(", ".join(filtered_parts[-2:]))
+        if non_state:
+            _add(non_state[-1])
 
     norm_area = _normalize_spacing_for_geocoding(area)
-    if norm_area and norm_area not in queries:
-        queries.append(norm_area)
+    if norm_area:
+        _add(norm_area)
     if company and norm_area:
-        combo = f"{company.strip()}, {norm_area}"
-        if combo not in queries:
-            queries.append(combo)
+        _add(f"{company.strip()}, {norm_area}")
     elif company and not cleaned and not norm_area:
-        queries.append(company.strip())
+        _add(company.strip())
     return queries
 
 

@@ -11,10 +11,26 @@ from app.services.location_migration import migrate_contacts_schema
 
 def test_extract_plot_and_area_from_addresses() -> None:
     area1, plot1 = location_service.extract_plot_and_area(
-        "409, Pushpam Complex, Opp. Seema Hall, Anand Nagar Road, Ahmedabad-380015"
+        "409,Pushpam Complex,Opp.Seema Hall. AnandNagarRoad,Ahmedabad-380015"
     )
     assert plot1 == "409"
     assert area1 == "Anand Nagar Road, Ahmedabad"
+
+    area_corp, plot_corp = location_service.extract_plot_and_area(
+        "Indraprastha Corporate, 706, Corporate Rd, opposite Shell Petrol Pump, "
+        "Chinar Bungalows, Prahlad Nagar, Ahmedabad, Gujarat 380015"
+    )
+    assert plot_corp == "706"
+    assert area_corp == "Prahlad Nagar, Ahmedabad"
+
+    queries = location_service._build_nominatim_queries(
+        "Indraprastha Corporate, 706, Corporate Rd, opposite Shell Petrol Pump, "
+        "Chinar Bungalows, Prahlad Nagar, Ahmedabad, Gujarat 380015",
+        area=area_corp,
+    )
+    assert "Corporate Rd, Ahmedabad" in queries
+    assert "Prahlad Nagar, Ahmedabad" in queries
+    assert queries.index("Corporate Rd, Ahmedabad") < queries.index("Ahmedabad, Gujarat")
 
     area2, plot2 = location_service.extract_plot_and_area(
         "Plot No. 42, GIDC Phase 2, Vatva, Ahmedabad"

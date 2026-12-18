@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -342,6 +344,64 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
+  List<Marker> _buildContactMarkers(
+    MapProvider provider,
+    List<MapContact> pins,
+    LatLng? userPos,
+    MapContact? selected,
+  ) {
+    final coordGroups = <String, List<MapContact>>{};
+    for (final c in pins) {
+      final key =
+          '${c.latitude!.toStringAsFixed(4)},${c.longitude!.toStringAsFixed(4)}';
+      coordGroups.putIfAbsent(key, () => <MapContact>[]).add(c);
+    }
+
+    final markers = <Marker>[];
+    for (final group in coordGroups.values) {
+      for (int i = 0; i < group.length; i++) {
+        final contact = group[i];
+        var displayPoint = contact.latLng!;
+        // Spread overlapping pins slightly (~25m) so none are hidden underneath another
+        if (group.length > 1) {
+          final angle = (2 * math.pi * i) / group.length;
+          const offsetDeg = 0.00025;
+          displayPoint = LatLng(
+            displayPoint.latitude + offsetDeg * math.sin(angle),
+            displayPoint.longitude + offsetDeg * math.cos(angle),
+          );
+        }
+        final isSelected = selected?.id == contact.id;
+        final inRadius = userPos == null || provider.isWithinRadius(contact);
+
+        markers.add(
+          Marker(
+            point: displayPoint,
+            width: isSelected ? 48 : 42,
+            height: isSelected ? 48 : 42,
+            child: GestureDetector(
+              onTap: () {
+                provider.selectContact(contact);
+                _mapController.move(
+                  displayPoint,
+                  _mapController.camera.zoom < 13
+                      ? 13.5
+                      : _mapController.camera.zoom,
+                );
+              },
+              child: _ContactPinMarker(
+                contact: contact,
+                isSelected: isSelected,
+                isWithinRadius: inRadius,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return markers;
+  }
+
   Widget _buildMapView(MapProvider provider, List<MapContact> pins) {
     final userPos = provider.userPosition;
     final center = provider.initialMapCenter;
@@ -420,31 +480,7 @@ class _MapPageState extends State<MapPage> {
                       ),
                     ),
                   ),
-                ...pins.map((contact) {
-                  final isSelected = selected?.id == contact.id;
-                  final inRadius = userPos == null || provider.isWithinRadius(contact);
-                  return Marker(
-                    point: contact.latLng!,
-                    width: isSelected ? 48 : 40,
-                    height: isSelected ? 48 : 40,
-                    child: GestureDetector(
-                      onTap: () {
-                        provider.selectContact(contact);
-                        _mapController.move(
-                          contact.latLng!,
-                          _mapController.camera.zoom < 13
-                              ? 13.5
-                              : _mapController.camera.zoom,
-                        );
-                      },
-                      child: _ContactPinMarker(
-                        contact: contact,
-                        isSelected: isSelected,
-                        isWithinRadius: inRadius,
-                      ),
-                    ),
-                  );
-                }),
+                ..._buildContactMarkers(provider, pins, userPos, selected),
               ],
             ),
           ],

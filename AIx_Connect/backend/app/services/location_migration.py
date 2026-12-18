@@ -110,35 +110,51 @@ async def enrich_contacts_locations(
     user_id: Optional[str] = None,
     run_nominatim: bool = True,
     run_playwright: bool = False,
+    force: bool = False,
     limit: int = 100,
 ) -> int:
-    """Resolve missing coordinates and map_url across existing contacts."""
+    """Resolve missing (or forced) coordinates, area/plot, and map_url across contacts."""
     contacts = db["contacts"]
-    query: Dict[str, Any] = {
-        "$or": [
-            {"latitude": None},
-            {"longitude": None},
-            {"map_url": ""},
-            {"map_url": {"$exists": False}},
-        ]
-    }
+    if force:
+        query: Dict[str, Any] = {
+            "$or": [
+                {"address": {"$ne": ""}},
+                {"area": {"$ne": ""}},
+            ]
+        }
+    else:
+        query = {
+            "$or": [
+                {"latitude": None},
+                {"longitude": None},
+                {"map_url": ""},
+                {"map_url": {"$exists": False}},
+            ]
+        }
     if user_id:
         query["user_id"] = user_id
     enriched_count = 0
     cursor = contacts.find(query).limit(limit)
     async for doc in cursor:
+        target_doc = dict(doc)
+        if force:
+            # Force re-extraction from address and re-geocoding
+            target_doc["area"] = ""
+            target_doc["plot_no"] = ""
+            target_doc["latitude"] = None
+            target_doc["longitude"] = None
         resolved = await resolve_contact_location(
-            doc,
+            target_doc,
             run_nominatim=run_nominatim,
             run_playwright=run_playwright,
         )
         updates: Dict[str, Any] = {}
-        if resolved["area"] and not doc.get("area"):
+        if resolved["area"] and (force or not doc.get("area")):
             updates["area"] = resolved["area"]
-        if resolved["plot_no"] and not doc.get("plot_no"):
+        if resolved["plot_no"] and (force or not doc.get("plot_no")):
             updates["plot_no"] = resolved["plot_no"]
         if resolved["latitude"] is not None and resolved["longitude"] is not None:
-            if doc.get("latitude") is None or doc.get("longitude") is None:
+            if force or doc.get("latitude") is None or doc.get("longitude") is None:
                 updates["latitude"] = resolved["latitude"]
                 updates["longitude"] = resolved["longitude"]
         if resolved["map_url"] and not doc.get("map_url"):
