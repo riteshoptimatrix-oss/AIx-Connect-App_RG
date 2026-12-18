@@ -11,6 +11,7 @@ import 'package:frontend/features/auth/presentation/providers/auth_provider.dart
 import 'package:frontend/features/connections/data/models/connection_models.dart';
 import 'package:frontend/features/connections/data/repositories/connections_repository.dart';
 import 'package:frontend/features/connections/presentation/providers/connections_provider.dart';
+import 'package:frontend/features/connections/presentation/screens/private_chat_page.dart';
 import 'package:frontend/features/contacts/data/repositories/contacts_repository.dart';
 import 'package:frontend/features/contacts/presentation/providers/contacts_provider.dart';
 import 'package:frontend/features/contacts/presentation/screens/add_contact_page.dart';
@@ -312,6 +313,8 @@ class _TestConnectionsRepository extends ConnectionsRepository {
   final List<ConnectionRequestModel> received = [];
   final List<ConnectionRequestModel> sent = [];
   final List<ChatMessageModel> messages = [];
+  int openConversationCalls = 0;
+  Duration openDelay = Duration.zero;
 
   @override
   Future<DiscoverUsersResult> discoverUsers({
@@ -414,6 +417,10 @@ class _TestConnectionsRepository extends ConnectionsRepository {
 
   @override
   Future<ChatConversationModel> openConversationWith(String otherUserId) async {
+    openConversationCalls += 1;
+    if (openDelay > Duration.zero) {
+      await Future<void>.delayed(openDelay);
+    }
     final other = accepted.firstWhere((c) => c.user.id == otherUserId).user;
     return ChatConversationModel(
       id: 'conv-001',
@@ -1053,5 +1060,102 @@ void main() {
     await tester.tap(find.byIcon(Icons.send_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Hello Bob!'), findsOneWidget);
+  });
+
+  testWidgets('Message button opens immediately on single tap and blocks rapid multi-tap duplicates',
+      (tester) async {
+    final storage = _InMemorySecureStorage();
+    final testUser = UserModel(
+      id: 'user-123',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@example.com',
+      username: 'riteshg',
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authProvider = AuthProvider(
+      authRepository: _TestAuthRepository(storage, restoredUser: testUser),
+    );
+    await authProvider.initializeSession();
+
+    final connRepo = _TestConnectionsRepository(storage);
+    connRepo.openDelay = const Duration(milliseconds: 350);
+    const bob = PublicUserProfile(
+      id: 'user-b',
+      fullName: 'Bob Mehta',
+      username: 'bobm',
+      relationshipStatus: 'CONNECTED',
+      connectionId: 'conn-001',
+    );
+    connRepo.users[0] = bob;
+    connRepo.accepted.add(
+      ConnectionItemModel(
+        id: 'conn-001',
+        connectedAt: DateTime.utc(2026, 12, 18),
+        user: bob,
+      ),
+    );
+    final connProvider = ConnectionsProvider(
+      repository: connRepo,
+      enableRealtime: false,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<DashboardProvider>(
+            create: (_) => DashboardProvider(
+              repository: _UnavailableDashboardRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>(
+            create: (_) =>
+                ContactsProvider(repository: _TestContactsRepository(storage)),
+          ),
+          ChangeNotifierProvider<ScanCardProvider>(
+            create: (_) => ScanCardProvider(
+              repository: _TestScanCardRepository(
+                storage,
+                _TestContactsRepository(storage),
+              ),
+            ),
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>.value(value: connProvider),
+          ChangeNotifierProvider<MapProvider>(
+            create: (_) => MapProvider(
+              repository: _TestMapRepository(storage),
+              locationFetcher: () async => const UserLocationOutcome(
+                status: UserLocationStatus.denied,
+                message: 'Denied',
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShellScreen(initialIndex: 4)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap Message repeatedly in quick succession before API finishes
+    await tester.ensureVisible(find.text('Message').first);
+    await tester.tap(find.text('Message').first);
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tap(find.text('Message').first, warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tap(find.text('Message').first, warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    // Should navigate immediately and only open ONCE (1 PrivateChatPage, 1 API call)
+    expect(connRepo.openConversationCalls, 1);
+    expect(find.byType(PrivateChatPage), findsOneWidget);
+    expect(find.text('Say hello to Bob Mehta!'), findsOneWidget);
+
+    // Popping back once returns directly to Connections (not another stacked chat)
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PrivateChatPage), findsNothing);
+    expect(find.text('My Connections (1)'), findsOneWidget);
   });
 }

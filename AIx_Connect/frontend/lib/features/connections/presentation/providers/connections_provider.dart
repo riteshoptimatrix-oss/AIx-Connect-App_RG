@@ -36,6 +36,12 @@ class ConnectionsProvider extends ChangeNotifier {
 
   final Set<String> _busyUserIds = <String>{};
   final Set<String> _busyRequestIds = <String>{};
+  final Map<String, ChatConversationModel> _conversationCache =
+      <String, ChatConversationModel>{};
+  final Map<String, Future<ChatConversationModel?>> _openConversationInFlight =
+      <String, Future<ChatConversationModel?>>{};
+  String? _lastOpenConversationError;
+  int? _lastOpenConversationStatusCode;
 
   WebSocketChannel? _wsChannel;
   StreamSubscription<dynamic>? _wsSub;
@@ -72,6 +78,12 @@ class ConnectionsProvider extends ChangeNotifier {
 
   bool isUserBusy(String userId) => _busyUserIds.contains(userId);
   bool isRequestBusy(String requestId) => _busyRequestIds.contains(requestId);
+  bool isOpeningConversation(String userId) =>
+      _openConversationInFlight.containsKey(userId);
+  ChatConversationModel? getCachedConversation(String otherUserId) =>
+      _conversationCache[otherUserId];
+  String? get lastOpenConversationError => _lastOpenConversationError;
+  int? get lastOpenConversationStatusCode => _lastOpenConversationStatusCode;
 
   Future<void> initialize() async {
     await Future.wait([
@@ -158,8 +170,14 @@ class ConnectionsProvider extends ChangeNotifier {
       } else if (type == 'connection_removed') {
         final otherId = (payload['other_user_id'] ?? '').toString();
         final removedBy = (payload['removed_by'] ?? '').toString();
-        if (otherId.isNotEmpty) _removedConnectionController.add(otherId);
-        if (removedBy.isNotEmpty) _removedConnectionController.add(removedBy);
+        if (otherId.isNotEmpty) {
+          _conversationCache.remove(otherId);
+          _removedConnectionController.add(otherId);
+        }
+        if (removedBy.isNotEmpty) {
+          _conversationCache.remove(removedBy);
+          _removedConnectionController.add(removedBy);
+        }
         refreshAll(force: true);
         searchUsers(query: _searchQuery, reset: true);
       } else if (type == 'connection_request_received' ||
@@ -190,6 +208,8 @@ class ConnectionsProvider extends ChangeNotifier {
       _connections = results[1] as List<ConnectionItemModel>;
       _receivedRequests = results[2] as List<ConnectionRequestModel>;
       _sentRequests = results[3] as List<ConnectionRequestModel>;
+      final activeIds = _connections.map((c) => c.user.id).toSet();
+      _conversationCache.removeWhere((id, _) => !activeIds.contains(id));
       _hasLoaded = true;
     } on ApiException catch (e) {
       if (e.isUnauthorized) _sessionExpired = true;
@@ -384,6 +404,7 @@ class ConnectionsProvider extends ChangeNotifier {
 
     try {
       await repository.removeConnection(otherUserId);
+      _conversationCache.remove(otherUserId);
       await Future.wait([
         refreshAll(force: true),
         searchUsers(query: _searchQuery, reset: true),
@@ -403,20 +424,46 @@ class ConnectionsProvider extends ChangeNotifier {
   }
 
   Future<ChatConversationModel?> openConversationWith(
-    String otherUserId,
-  ) async {
-    try {
-      return await repository.openConversationWith(otherUserId);
-    } on ApiException catch (e) {
-      if (e.isUnauthorized) _sessionExpired = true;
-      _errorMessage = e.message;
-      notifyListeners();
-      return null;
-    } catch (_) {
-      _errorMessage = 'Unable to open private conversation.';
-      notifyListeners();
-      return null;
+    String otherUserId, {
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final cached = _conversationCache[otherUserId];
+      if (cached != null) return cached;
     }
+
+    final existing = _openConversationInFlight[otherUserId];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = () async {
+      _lastOpenConversationStatusCode = null;
+      _lastOpenConversationError = null;
+      try {
+        final conv = await repository.openConversationWith(otherUserId);
+        _conversationCache[otherUserId] = conv;
+        return conv;
+      } on ApiException catch (e) {
+        if (e.isUnauthorized) _sessionExpired = true;
+        _errorMessage = e.message;
+        _lastOpenConversationError = e.message;
+        _lastOpenConversationStatusCode = e.statusCode;
+        notifyListeners();
+        return null;
+      } catch (_) {
+        const msg = 'Unable to open private conversation.';
+        _errorMessage = msg;
+        _lastOpenConversationError = msg;
+        notifyListeners();
+        return null;
+      } finally {
+        _openConversationInFlight.remove(otherUserId);
+      }
+    }();
+
+    _openConversationInFlight[otherUserId] = future;
+    return future;
   }
 
   @override

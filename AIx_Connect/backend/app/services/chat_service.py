@@ -1,5 +1,6 @@
+import asyncio
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -75,22 +76,64 @@ class ChatService:
             connection_id=connection_id,
         )
 
+    @staticmethod
+    def _profile_from_user_doc(
+        udoc: Dict[str, Any] | None, *, fallback_id: str, connection_id: str | None
+    ) -> PublicUserProfile:
+        if udoc is None:
+            return PublicUserProfile(id=fallback_id, full_name="Unknown User")
+        s = serialize_user_document(udoc)
+        return PublicUserProfile(
+            id=s["id"],
+            full_name=s["full_name"],
+            username=s["username"],
+            email=s["email"],
+            headline=s["headline"],
+            company=s["company"],
+            avatar_url=s["avatar_url"],
+            relationship_status="CONNECTED" if connection_id else "NONE",
+            connection_id=connection_id,
+        )
+
     async def _serialize_conversation(
-        self, conv_doc: Dict[str, Any], *, current_user_id: str
+        self,
+        conv_doc: Dict[str, Any],
+        *,
+        current_user_id: str,
+        known_conn_id: Optional[str] = None,
+        other_profile: Optional[PublicUserProfile] = None,
+        known_unread_count: Optional[int] = None,
     ) -> ChatConversationResponse:
         participants = [str(p) for p in conv_doc.get("participants") or []]
         other_id = next((p for p in participants if p != current_user_id), current_user_id)
-        u1, u2 = canonical_user_pair(current_user_id, other_id)
-        conn_doc = await self.connections.find_one({"user_one_id": u1, "user_two_id": u2})
-        conn_id = serialize_id(conn_doc["_id"]) if conn_doc is not None else None
-        other_profile = await self._load_other_profile(other_id, connection_id=conn_id)
         conv_id = serialize_id(conv_doc["_id"])
-        unread_count = await self.messages.count_documents(
-            {
-                "conversation_id": conv_id,
-                "receiver_id": current_user_id,
-                "read_at": None,
-            }
+
+        if other_profile is None:
+            oid = self._parse_object_id(other_id, "user ID")
+            if known_conn_id is None:
+                u1, u2 = canonical_user_pair(current_user_id, other_id)
+                udoc, conn_doc = await asyncio.gather(
+                    self.users.find_one({"_id": oid}),
+                    self.connections.find_one({"user_one_id": u1, "user_two_id": u2}),
+                )
+                conn_id = serialize_id(conn_doc["_id"]) if conn_doc is not None else None
+            else:
+                udoc = await self.users.find_one({"_id": oid})
+                conn_id = known_conn_id
+            other_profile = self._profile_from_user_doc(
+                udoc, fallback_id=other_id, connection_id=conn_id
+            )
+
+        unread_count = (
+            known_unread_count
+            if known_unread_count is not None
+            else await self.messages.count_documents(
+                {
+                    "conversation_id": conv_id,
+                    "receiver_id": current_user_id,
+                    "read_at": None,
+                }
+            )
         )
         return ChatConversationResponse(
             id=conv_id,
@@ -114,32 +157,54 @@ class ChatService:
                 detail="Cannot start a conversation with yourself.",
             )
         target_oid = self._parse_object_id(target_id, "user ID")
-        if await self.users.find_one({"_id": target_oid, "is_active": True}, {"_id": 1}) is None:
+        p1, p2 = canonical_user_pair(current_user_id, target_id)
+
+        user_doc, conn_doc, existing = await asyncio.gather(
+            self.users.find_one({"_id": target_oid, "is_active": True}),
+            self.connections.find_one({"user_one_id": p1, "user_two_id": p2}),
+            self.conversations.find_one({"participant_one_id": p1, "participant_two_id": p2}),
+        )
+
+        if user_doc is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found.",
             )
+        if conn_doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Private messaging is only allowed between accepted connections.",
+            )
 
-        await self._require_active_connection(current_user_id, target_id)
-
-        p1, p2 = canonical_user_pair(current_user_id, target_id)
-        existing = await self.conversations.find_one(
-            {"participant_one_id": p1, "participant_two_id": p2}
+        conn_id = serialize_id(conn_doc["_id"])
+        other_profile = self._profile_from_user_doc(
+            user_doc, fallback_id=target_id, connection_id=conn_id
         )
         if existing is not None:
-            return await self._serialize_conversation(existing, current_user_id=current_user_id)
+            return await self._serialize_conversation(
+                existing,
+                current_user_id=current_user_id,
+                other_profile=other_profile,
+            )
 
         conv_doc = new_conversation_document(p1, p2)
         try:
             res = await self.conversations.insert_one(conv_doc)
             conv_doc["_id"] = res.inserted_id
+            unread_hint: Optional[int] = 0
         except DuplicateKeyError:
             conv_doc = await self.conversations.find_one(
                 {"participant_one_id": p1, "participant_two_id": p2}
             )
             if conv_doc is None:
                 raise
-        return await self._serialize_conversation(conv_doc, current_user_id=current_user_id)
+            unread_hint = None
+        return await self._serialize_conversation(
+            conv_doc,
+            current_user_id=current_user_id,
+            other_profile=other_profile,
+            known_unread_count=unread_hint,
+        )
 
     async def list_conversations(self, *, current_user_id: str) -> ChatConversationsListResponse:
         docs = (
@@ -161,7 +226,7 @@ class ChatService:
 
     async def _get_authorized_conversation(
         self, *, conversation_id: str, current_user_id: str
-    ) -> Tuple[Dict[str, Any], str]:
+    ) -> Tuple[Dict[str, Any], str, str]:
         conv_oid = self._parse_object_id(conversation_id, "conversation ID")
         conv_doc = await self.conversations.find_one({"_id": conv_oid})
         if conv_doc is None:
@@ -176,8 +241,8 @@ class ChatService:
                 detail="You do not have access to this conversation.",
             )
         other_id = next((p for p in participants if p != current_user_id), "")
-        await self._require_active_connection(current_user_id, other_id)
-        return conv_doc, other_id
+        conn_id = await self._require_active_connection(current_user_id, other_id)
+        return conv_doc, other_id, conn_id
 
     async def list_messages(
         self,
@@ -186,7 +251,7 @@ class ChatService:
         current_user_id: str,
         limit: int = 100,
     ) -> ChatMessagesResponse:
-        conv_doc, _ = await self._get_authorized_conversation(
+        conv_doc, _, conn_id = await self._get_authorized_conversation(
             conversation_id=conversation_id,
             current_user_id=current_user_id,
         )
@@ -216,7 +281,12 @@ class ChatService:
             )
             for m in msg_docs
         ]
-        conv_summary = await self._serialize_conversation(conv_doc, current_user_id=current_user_id)
+        conv_summary = await self._serialize_conversation(
+            conv_doc,
+            current_user_id=current_user_id,
+            known_conn_id=conn_id,
+            known_unread_count=0,
+        )
         return ChatMessagesResponse(conversation=conv_summary, items=items)
 
     async def send_message(
@@ -233,7 +303,7 @@ class ChatService:
                 detail="Message content cannot be empty.",
             )
 
-        conv_doc, other_id = await self._get_authorized_conversation(
+        conv_doc, other_id, _ = await self._get_authorized_conversation(
             conversation_id=conversation_id,
             current_user_id=current_user_id,
         )

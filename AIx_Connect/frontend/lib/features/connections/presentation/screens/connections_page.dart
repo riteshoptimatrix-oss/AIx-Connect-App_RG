@@ -25,6 +25,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   late final TabController _tabController;
   Timer? _searchDebounce;
   bool _lastActive = false;
+  bool _isOpeningChat = false;
 
   @override
   void initState() {
@@ -187,21 +188,27 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _openPrivateChat(PublicUserProfile user) async {
-    final provider = context.read<ConnectionsProvider>();
-    final conv = await provider.openConversationWith(user.id);
-    if (!mounted) return;
-    if (conv == null) {
-      _showSnackBar(
-        provider.errorMessage ?? 'Cannot open private chat.',
-        isError: true,
+    if (_isOpeningChat) return;
+    setState(() => _isOpeningChat = true);
+    try {
+      final provider = context.read<ConnectionsProvider>();
+      final cached = provider.getCachedConversation(user.id);
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(name: '/private-chat/${user.id}'),
+          builder: (_) => PrivateChatPage(
+            conversation: cached,
+            targetUser: user,
+          ),
+        ),
       );
-      return;
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningChat = false);
+      } else {
+        _isOpeningChat = false;
+      }
     }
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => PrivateChatPage(conversation: conv),
-      ),
-    );
   }
 
   Future<bool> _confirmAction({
@@ -232,6 +239,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   void _showUserProfileSheet(PublicUserProfile user) {
+    var sheetActionStarted = false;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surfaceWhite,
@@ -333,10 +341,14 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                     children: [
                       Expanded(
                         child: FilledButton.icon(
-                          onPressed: () {
-                            Navigator.of(sheetCtx).pop();
-                            _openPrivateChat(user);
-                          },
+                          onPressed: _isOpeningChat
+                              ? null
+                              : () {
+                                  if (sheetActionStarted) return;
+                                  sheetActionStarted = true;
+                                  Navigator.of(sheetCtx).pop();
+                                  _openPrivateChat(user);
+                                },
                           icon: const Icon(Icons.chat_outlined, size: 18),
                           label: const Text('Message'),
                         ),
@@ -347,6 +359,8 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                           foregroundColor: AppColors.error,
                         ),
                         onPressed: () {
+                          if (sheetActionStarted) return;
+                          sheetActionStarted = true;
                           Navigator.of(sheetCtx).pop();
                           _removeConnection(user);
                         },
@@ -666,7 +680,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
               child: const Text('View Profile'),
             ),
             FilledButton.icon(
-              onPressed: () => _openPrivateChat(user),
+              onPressed: _isOpeningChat ? null : () => _openPrivateChat(user),
               icon: const Icon(Icons.chat_outlined, size: 16),
               label: const Text('Message'),
             ),
@@ -843,7 +857,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     if (user.isConnected) {
       return [
         FilledButton.icon(
-          onPressed: () => _openPrivateChat(user),
+          onPressed: _isOpeningChat ? null : () => _openPrivateChat(user),
           icon: const Icon(Icons.chat_outlined, size: 16),
           label: const Text('Message'),
         ),

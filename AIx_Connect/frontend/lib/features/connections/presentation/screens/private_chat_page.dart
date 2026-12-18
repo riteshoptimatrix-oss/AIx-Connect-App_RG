@@ -12,10 +12,15 @@ import '../providers/connections_provider.dart';
 class PrivateChatPage extends StatefulWidget {
   const PrivateChatPage({
     super.key,
-    required this.conversation,
-  });
+    this.conversation,
+    this.targetUser,
+  }) : assert(
+         conversation != null || targetUser != null,
+         'Either conversation or targetUser must be provided.',
+       );
 
-  final ChatConversationModel conversation;
+  final ChatConversationModel? conversation;
+  final PublicUserProfile? targetUser;
 
   @override
   State<PrivateChatPage> createState() => _PrivateChatPageState();
@@ -25,8 +30,10 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
   final TextEditingController _msgController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
+  ChatConversationModel? _conversation;
   List<ChatMessageModel> _messages = const [];
   bool _isLoading = true;
+  bool _loadingInFlight = false;
   bool _isSending = false;
   bool _connectionLocked = false;
   String? _errorMessage;
@@ -34,9 +41,16 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
   StreamSubscription<ChatMessageModel>? _msgSub;
   StreamSubscription<String>? _removedSub;
 
+  PublicUserProfile get _otherUser =>
+      _conversation?.otherUser ?? widget.targetUser!;
+
   @override
   void initState() {
     super.initState();
+    _conversation = widget.conversation ??
+        context.read<ConnectionsProvider>().getCachedConversation(
+          widget.targetUser!.id,
+        );
     _loadMessages();
     _subscribeRealtime();
   }
@@ -45,7 +59,11 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
     final connProvider = context.read<ConnectionsProvider>();
     _msgSub = connProvider.incomingMessages.listen((msg) {
       if (!mounted) return;
-      if (msg.conversationId != widget.conversation.id) return;
+      final activeConvId = _conversation?.id;
+      final matchesConv = activeConvId != null && msg.conversationId == activeConvId;
+      final matchesPeer = activeConvId == null &&
+          (msg.senderId == _otherUser.id || msg.receiverId == _otherUser.id);
+      if (!matchesConv && !matchesPeer) return;
       if (_messages.any((m) => m.id == msg.id)) return;
       setState(() {
         _messages = [..._messages, msg];
@@ -54,7 +72,7 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
     });
     _removedSub = connProvider.removedConnections.listen((otherUserId) {
       if (!mounted) return;
-      if (otherUserId == widget.conversation.otherUser.id) {
+      if (otherUserId == _otherUser.id) {
         setState(() {
           _connectionLocked = true;
           _errorMessage =
@@ -65,18 +83,39 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
   }
 
   Future<void> _loadMessages() async {
+    if (_loadingInFlight) return;
+    _loadingInFlight = true;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
     try {
-      final result = await context
-          .read<ConnectionsProvider>()
-          .repository
-          .fetchMessages(widget.conversation.id);
+      final provider = context.read<ConnectionsProvider>();
+      var conv = _conversation;
+      if (conv == null) {
+        conv = await provider.openConversationWith(_otherUser.id);
+        if (!mounted) return;
+        if (conv == null) {
+          setState(() {
+            _errorMessage = provider.lastOpenConversationError ??
+                'Unable to open private conversation.';
+            if (provider.lastOpenConversationStatusCode == 403) {
+              _connectionLocked = true;
+            }
+          });
+          return;
+        }
+        setState(() {
+          _conversation = conv;
+        });
+      }
+
+      final result = await provider.repository.fetchMessages(conv.id);
       if (!mounted) return;
       setState(() {
+        _conversation = result.conversation;
         _messages = result.items;
+        _connectionLocked = false;
       });
       _scrollToBottom();
     } on ApiException catch (e) {
@@ -93,6 +132,7 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
         _errorMessage = 'Unable to load messages right now.';
       });
     } finally {
+      _loadingInFlight = false;
       if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -112,8 +152,9 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
   }
 
   Future<void> _send() async {
+    final conv = _conversation;
     final text = _msgController.text.trim();
-    if (text.isEmpty || _isSending || _connectionLocked) return;
+    if (conv == null || text.isEmpty || _isSending || _connectionLocked) return;
 
     setState(() {
       _isSending = true;
@@ -124,7 +165,7 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
           .read<ConnectionsProvider>()
           .repository
           .sendMessage(
-            conversationId: widget.conversation.id,
+            conversationId: conv.id,
             content: text,
           );
       if (!mounted) return;
@@ -177,7 +218,7 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
   @override
   Widget build(BuildContext context) {
     final currentUserId = context.read<AuthProvider>().user?.id ?? '';
-    final other = widget.conversation.otherUser;
+    final other = _otherUser;
 
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
@@ -267,6 +308,40 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
                       ),
                     ),
                   )
+                : _conversation == null && _errorMessage != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                size: 42,
+                                color: AppColors.error,
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                _errorMessage!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              if (!_connectionLocked) ...[
+                                const SizedBox(height: 14),
+                                FilledButton.icon(
+                                  onPressed: _loadMessages,
+                                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                                  label: const Text('Retry'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      )
                 : _messages.isEmpty
                     ? Center(
                         child: Padding(
@@ -382,14 +457,16 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
                   Expanded(
                     child: TextField(
                       controller: _msgController,
-                      enabled: !_connectionLocked,
+                      enabled: !_connectionLocked && _conversation != null,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: _connectionLocked
                             ? 'Messaging disabled (not connected)'
-                            : 'Write a message...',
+                            : _conversation == null
+                                ? 'Connecting to chat...'
+                                : 'Write a message...',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
                           borderSide:
@@ -409,7 +486,9 @@ class _PrivateChatPageState extends State<PrivateChatPage> {
                       padding: const EdgeInsets.all(12),
                       minimumSize: const Size(44, 44),
                     ),
-                    onPressed: (_isSending || _connectionLocked) ? null : _send,
+                    onPressed: (_isSending || _connectionLocked || _conversation == null)
+                        ? null
+                        : _send,
                     child: _isSending
                         ? const SizedBox(
                             width: 18,
