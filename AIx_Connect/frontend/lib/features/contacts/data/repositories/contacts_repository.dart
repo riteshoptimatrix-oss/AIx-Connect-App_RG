@@ -1,5 +1,46 @@
+import 'dart:typed_data';
+
+import 'package:http_parser/http_parser.dart';
+
 import '../../../../core/network/api_client.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
+
+class ContactsImportResult {
+  const ContactsImportResult({
+    required this.importedCount,
+    required this.skippedCount,
+    required this.errorCount,
+    this.errors = const [],
+    this.items = const [],
+  });
+
+  final int importedCount;
+  final int skippedCount;
+  final int errorCount;
+  final List<String> errors;
+  final List<SavedScannedContact> items;
+
+  factory ContactsImportResult.fromJson(Map<String, dynamic> json) {
+    final rawErrors = json['errors'];
+    final errs = rawErrors is List
+        ? rawErrors.map((e) => e.toString()).toList()
+        : <String>[];
+    final rawItems = json['items'];
+    final parsedItems = rawItems is List
+        ? rawItems
+            .whereType<Map<String, dynamic>>()
+            .map(SavedScannedContact.fromJson)
+            .toList()
+        : <SavedScannedContact>[];
+    return ContactsImportResult(
+      importedCount: (json['imported_count'] as num?)?.toInt() ?? 0,
+      skippedCount: (json['skipped_count'] as num?)?.toInt() ?? 0,
+      errorCount: (json['error_count'] as num?)?.toInt() ?? 0,
+      errors: errs,
+      items: parsedItems,
+    );
+  }
+}
 
 class ContactsRepository {
   ContactsRepository({required this.apiClient});
@@ -67,5 +108,37 @@ class ContactsRepository {
   Future<void> deleteContact(String contactId) async {
     final encodedId = Uri.encodeComponent(contactId);
     await apiClient.delete('/contacts/$encodedId', requiresAuth: true);
+  }
+
+  Future<ContactsImportResult> importContactsFile({
+    required Uint8List bytes,
+    required String filename,
+    bool skipDuplicates = true,
+  }) async {
+    final lower = filename.toLowerCase();
+    final mediaType = lower.endsWith('.xlsx') || lower.endsWith('.xlsm')
+        ? MediaType(
+            'application',
+            'vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          )
+        : MediaType('text', 'csv');
+
+    final json = await apiClient.postMultipart(
+      '/contacts/import?skip_duplicates=${skipDuplicates ? 'true' : 'false'}',
+      files: {
+        'file': MultipartFileData(
+          filename: filename,
+          bytes: bytes,
+          contentType: mediaType,
+        ),
+      },
+      requiresAuth: true,
+    );
+    return ContactsImportResult.fromJson(json);
+  }
+
+  Future<Uint8List> exportContactsFile({required String format}) async {
+    final fmt = format.toLowerCase() == 'xlsx' ? 'xlsx' : 'csv';
+    return apiClient.getBytes('/contacts/export?format=$fmt', requiresAuth: true);
   }
 }

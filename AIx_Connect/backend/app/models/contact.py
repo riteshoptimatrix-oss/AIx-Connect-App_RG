@@ -47,6 +47,11 @@ def new_contact_document(
     """Construct a MongoDB document for a saved/scanned contact."""
     now = datetime.now(timezone.utc)
     resolved_token = (share_token or "").strip() or generate_share_token()
+    resolved_req_id = (
+        client_request_id.strip()
+        if isinstance(client_request_id, str) and client_request_id.strip()
+        else f"auto-{secrets.token_hex(8)}"
+    )
     return {
         "user_id": user_id,
         "full_name": full_name.strip(),
@@ -67,7 +72,7 @@ def new_contact_document(
         "raw_front_text": raw_front_text.strip(),
         "raw_back_text": raw_back_text.strip(),
         "is_scanned_card": is_scanned_card,
-        "client_request_id": client_request_id,
+        "client_request_id": resolved_req_id,
         "share_token": resolved_token,
         "created_at": now,
         "updated_at": now,

@@ -403,3 +403,88 @@ async def test_card_qr_share_token_lookup_and_save(
     assert save_again.status_code == 201
     assert save_again.json()["id"] == saved["id"]
 
+
+@pytest.mark.asyncio
+async def test_contacts_csv_and_excel_import_export_user_isolated(
+    client: AsyncClient,
+) -> None:
+    import io
+    from openpyxl import Workbook, load_workbook
+
+    reg1 = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Importer One",
+            "email": "imp1@example.com",
+            "password": "Password123",
+        },
+    )
+    assert reg1.status_code == 201
+    headers1 = {"Authorization": f"Bearer {reg1.json()['access_token']}"}
+
+    reg2 = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Other User",
+            "email": "imp2@example.com",
+            "password": "Password123",
+        },
+    )
+    assert reg2.status_code == 201
+    headers2 = {"Authorization": f"Bearer {reg2.json()['access_token']}"}
+
+    # 1. Import CSV
+    csv_bytes = (
+        "Full Name,Company,Phone Numbers,Email,Address\n"
+        'Amit Patel,Patel Tech,+919825012345,amit@pateltech.in,"Plot 15, Vatva GIDC, Ahmedabad-382445"\n'
+    ).encode("utf-8")
+    csv_resp = await client.post(
+        "/api/v1/contacts/import",
+        headers=headers1,
+        files={"file": ("leads.csv", csv_bytes, "text/csv")},
+    )
+    assert csv_resp.status_code == 200
+    assert csv_resp.json()["imported_count"] == 1
+    assert csv_resp.json()["items"][0]["plot_no"] == "Plot 15"
+
+    # 2. Import Excel (.xlsx) with duplicate + new row
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Name", "Company", "Mobile", "Email", "Address"])
+    ws.append(["Amit Patel", "Patel Tech", "+919825012345", "amit@pateltech.in", ""])
+    ws.append(["Priya Shah", "Shah Corp", "+919825098765", "priya@shahcorp.in", "409, Pushpam Complex, Anand Nagar Road, Ahmedabad"])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+
+    xlsx_resp = await client.post(
+        "/api/v1/contacts/import",
+        headers=headers1,
+        files={
+            "file": (
+                "leads.xlsx",
+                xlsx_buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert xlsx_resp.status_code == 200
+    assert xlsx_resp.json()["imported_count"] == 1
+    assert xlsx_resp.json()["skipped_count"] == 1
+
+    # User isolation: User 2 must see 0 contacts
+    other_list = await client.get("/api/v1/contacts", headers=headers2)
+    assert other_list.status_code == 200
+    assert other_list.json()["items"] == []
+
+    # 3. Export CSV and XLSX for User 1
+    exp_csv = await client.get("/api/v1/contacts/export?format=csv", headers=headers1)
+    assert exp_csv.status_code == 200
+    assert "Amit Patel" in exp_csv.text
+    assert "Priya Shah" in exp_csv.text
+
+    exp_xlsx = await client.get("/api/v1/contacts/export?format=xlsx", headers=headers1)
+    assert exp_xlsx.status_code == 200
+    loaded_wb = load_workbook(io.BytesIO(exp_xlsx.content))
+    sheet_rows = list(loaded_wb.active.iter_rows(values_only=True))
+    assert len(sheet_rows) == 3  # header + 2 contacts
+

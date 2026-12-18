@@ -41,6 +41,58 @@ class ApiClient {
     return _send(method: 'GET', path: path, requiresAuth: requiresAuth);
   }
 
+  Future<Uint8List> getBytes(
+    String path, {
+    bool requiresAuth = false,
+  }) async {
+    final uri = Uri.parse('$_baseUrl$path');
+    final headers = <String, String>{};
+    if (requiresAuth) {
+      final token = await secureStorage.getAccessToken();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+
+    try {
+      final response = await _httpClient
+          .get(uri, headers: headers)
+          .timeout(AppConfig.connectTimeout);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.bodyBytes;
+      }
+      Map<String, dynamic> decoded = <String, dynamic>{};
+      if (response.body.isNotEmpty) {
+        try {
+          final raw = jsonDecode(response.body);
+          if (raw is Map<String, dynamic>) {
+            decoded = raw;
+          }
+        } catch (_) {}
+      }
+      throw ApiException(
+        message: _extractErrorMessage(decoded, response.statusCode),
+        statusCode: response.statusCode,
+        isUnauthorized: response.statusCode == 401,
+      );
+    } on TimeoutException {
+      throw const ApiException(
+        message: 'Connection timed out. Please check your server and try again.',
+        isNetworkError: true,
+      );
+    } on SocketException {
+      throw const ApiException(
+        message: 'Unable to reach the server. Please check your connection.',
+        isNetworkError: true,
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        message: 'Network error occurred while downloading file.',
+        isNetworkError: true,
+      );
+    }
+  }
+
   Future<Map<String, dynamic>> post(
     String path, {
     Map<String, dynamic>? body,

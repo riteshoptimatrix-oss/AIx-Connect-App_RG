@@ -1,9 +1,10 @@
+import asyncio
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 from pymongo import DESCENDING
@@ -17,6 +18,12 @@ from app.schemas.scan_card import (
     ScannedContactResponse,
     ScannedContactUpdate,
 )
+from app.services.contact_io_service import (
+    ImportContactsResponse,
+    export_contacts_bytes,
+    import_contacts_from_bytes,
+)
+from app.services.location_migration import enrich_contacts_locations
 from app.services.scan_card_service import ScanCardService
 
 router = APIRouter(prefix="/contacts", tags=["Contacts"])
@@ -147,3 +154,84 @@ async def delete_contact(
             detail="Contact not found.",
         )
     return MessageResponse(message="Contact deleted successfully.")
+
+
+@router.post(
+    "/import",
+    response_model=ImportContactsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Import contacts from a CSV or Excel (.xlsx) file for the authenticated user",
+)
+async def import_contacts(
+    file: UploadFile = File(...),
+    skip_duplicates: bool = Query(default=True),
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> ImportContactsResponse:
+    current_user, _ = session
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty.",
+        )
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="File size must be under 10 MB.",
+        )
+
+    try:
+        result = await import_contacts_from_bytes(
+            db,
+            user_id=current_user.id,
+            filename=file.filename or "contacts.csv",
+            content=content,
+            skip_duplicates=skip_duplicates,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if result.imported_count > 0:
+        try:
+            asyncio.create_task(
+                enrich_contacts_locations(
+                    db,
+                    user_id=current_user.id,
+                    run_nominatim=True,
+                    run_playwright=False,
+                    limit=min(50, result.imported_count),
+                )
+            )
+        except RuntimeError:
+            pass
+
+    return result
+
+
+@router.get(
+    "/export",
+    status_code=status.HTTP_200_OK,
+    summary="Export all contacts for the authenticated user as CSV or Excel (.xlsx)",
+)
+async def export_contacts(
+    format: str = Query(default="csv", pattern="^(csv|xlsx)$"),
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> Response:
+    current_user, _ = session
+    payload, media_type, filename = await export_contacts_bytes(
+        db,
+        user_id=current_user.id,
+        export_format=format,
+    )
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )

@@ -11,6 +11,7 @@ import 'package:frontend/features/auth/presentation/providers/auth_provider.dart
 import 'package:frontend/features/contacts/data/repositories/contacts_repository.dart';
 import 'package:frontend/features/contacts/presentation/providers/contacts_provider.dart';
 import 'package:frontend/features/contacts/presentation/screens/add_contact_page.dart';
+import 'package:frontend/features/contacts/presentation/screens/import_export_contacts_page.dart';
 import 'package:frontend/features/dashboard/data/models/dashboard_models.dart';
 import 'package:frontend/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:frontend/features/dashboard/presentation/providers/dashboard_provider.dart';
@@ -695,5 +696,49 @@ void main() {
       'tok_987654',
     );
     expect(MapProvider.extractShareTokenFromQr('not a token!'), isNull);
+  });
+
+  testWidgets('ImportExportContactsPage displays upload option and supported formats',
+      (WidgetTester tester) async {
+    final storage = _InMemorySecureStorage();
+    final contactsProvider = ContactsProvider(
+      repository: _TestContactsRepository(storage),
+    );
+    final dashboardProvider = DashboardProvider(
+      repository: _UnavailableDashboardRepository(storage),
+    );
+    final mapProvider = MapProvider(
+      repository: _TestMapRepository(storage),
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ContactsProvider>.value(value: contactsProvider),
+          ChangeNotifierProvider<DashboardProvider>.value(value: dashboardProvider),
+          ChangeNotifierProvider<MapProvider>.value(value: mapProvider),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: Text('Root')),
+        ),
+      ),
+    );
+
+    // Navigate directly to Import/Export page
+    final ctx = tester.element(find.text('Root'));
+    Navigator.of(ctx).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ImportExportContactsPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Import & Export Contacts'), findsOneWidget);
+    expect(find.text('Tap to Choose .CSV or .XLSX File'), findsOneWidget);
+    expect(find.text('Supported Upload Formats'), findsOneWidget);
+    expect(find.text('.CSV (Comma-Separated)'), findsOneWidget);
+    expect(find.text('.XLSX (Microsoft Excel)'), findsOneWidget);
+    expect(find.text('Export Excel (.xlsx)'), findsOneWidget);
+    expect(find.text('Export CSV (.csv)'), findsOneWidget);
   });
 }

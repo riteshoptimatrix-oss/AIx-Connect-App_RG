@@ -12,6 +12,8 @@ class ContactsProvider extends ChangeNotifier {
   List<SavedScannedContact> _contacts = const [];
   bool _isLoading = false;
   bool _isSaving = false;
+  bool _isImporting = false;
+  bool _isExporting = false;
   bool _hasLoaded = false;
   bool _sessionExpired = false;
   String? _errorMessage;
@@ -20,6 +22,8 @@ class ContactsProvider extends ChangeNotifier {
   List<SavedScannedContact> get contacts => _contacts;
   bool get isLoading => _isLoading;
   bool get isSaving => _isSaving;
+  bool get isImporting => _isImporting;
+  bool get isExporting => _isExporting;
   bool get hasLoaded => _hasLoaded;
   bool get sessionExpired => _sessionExpired;
   String? get errorMessage => _errorMessage;
@@ -128,6 +132,67 @@ class ContactsProvider extends ChangeNotifier {
       _errorMessage = 'Failed to delete contact.';
       notifyListeners();
       return false;
+    }
+  }
+
+  Future<ContactsImportResult?> importContactsFile({
+    required Uint8List bytes,
+    required String filename,
+    bool skipDuplicates = true,
+  }) async {
+    if (_isImporting) return null;
+    _isImporting = true;
+    _errorMessage = null;
+    _sessionExpired = false;
+    notifyListeners();
+
+    try {
+      final result = await repository.importContactsFile(
+        bytes: bytes,
+        filename: filename,
+        skipDuplicates: skipDuplicates,
+      );
+      if (result.items.isNotEmpty) {
+        _contacts = [...result.items, ..._contacts];
+        _hasLoaded = true;
+      }
+      return result;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        _sessionExpired = true;
+      }
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Failed to import contacts file.';
+      return null;
+    } finally {
+      _isImporting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Uint8List?> exportContactsFile({required String format}) async {
+    if (_isExporting) return null;
+    _isExporting = true;
+    _errorMessage = null;
+    _sessionExpired = false;
+    notifyListeners();
+
+    try {
+      return await repository.exportContactsFile(format: format);
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        _sessionExpired = true;
+      }
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Failed to export contacts.';
+      return null;
+    } finally {
+      _isExporting = false;
+      notifyListeners();
     }
   }
 }

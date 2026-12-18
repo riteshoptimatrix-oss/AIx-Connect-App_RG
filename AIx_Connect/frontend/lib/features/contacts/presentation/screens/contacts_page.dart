@@ -12,6 +12,7 @@ import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../providers/contacts_provider.dart';
 import 'add_contact_page.dart';
+import 'import_export_contacts_page.dart';
 
 class ContactsPage extends StatefulWidget {
   const ContactsPage({super.key, this.onScanCardTap});
@@ -76,6 +77,14 @@ class _ContactsPageState extends State<ContactsPage> {
         ),
       );
     }
+  }
+
+  void _openImportExportPage() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const ImportExportContactsPage(),
+      ),
+    );
   }
 
   Future<bool> _deleteContact(SavedScannedContact contact) async {
@@ -197,6 +206,14 @@ class _ContactsPageState extends State<ContactsPage> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Import / Export (Excel & CSV)',
+                        onPressed: _openImportExportPage,
+                        icon: const Icon(
+                          Icons.import_export_rounded,
+                          color: Colors.white,
                         ),
                       ),
                       IconButton(
@@ -352,6 +369,14 @@ class _ContactsPageState extends State<ContactsPage> {
                                   size: 18,
                                 ),
                                 label: const Text('Add Manually'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _openImportExportPage,
+                                icon: const Icon(
+                                  Icons.import_export_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Import Excel / CSV'),
                               ),
                               if (widget.onScanCardTap != null)
                                 ElevatedButton.icon(
