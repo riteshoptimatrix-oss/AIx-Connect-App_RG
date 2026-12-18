@@ -1,0 +1,1118 @@
+import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../../../core/theme/app_colors.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../auth/presentation/widgets/brand_button.dart';
+import '../../../auth/presentation/widgets/brand_text_field.dart';
+import '../../../contacts/presentation/providers/contacts_provider.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../data/models/scan_card_models.dart';
+import '../providers/scan_card_provider.dart';
+import '../widgets/auto_camera_scanner_widget.dart';
+import '../widgets/card_side_picker_card.dart';
+
+class ScanCardPage extends StatefulWidget {
+  const ScanCardPage({
+    super.key,
+    this.isActive = true,
+    this.enableAutoCamera = true,
+  });
+
+  final bool isActive;
+  final bool enableAutoCamera;
+
+  @override
+  State<ScanCardPage> createState() => _ScanCardPageState();
+}
+
+class _ScanCardPageState extends State<ScanCardPage> {
+  static const int _maxImageBytes = 10 * 1024 * 1024;
+
+  final ImagePicker _picker = ImagePicker();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final GlobalKey _extractedSectionKey = GlobalKey();
+
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _companyController = TextEditingController();
+  final TextEditingController _designationController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _websiteController = TextEditingController();
+  final TextEditingController _addressController = TextEditingController();
+  final TextEditingController _otherInfoController = TextEditingController();
+  final List<TextEditingController> _phoneControllers = [];
+
+  bool _cameraPermissionGranted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = context.read<ScanCardProvider>().extractedResult;
+    if (existing != null) {
+      _populateFormFromOcr(existing);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _companyController.dispose();
+    _designationController.dispose();
+    _emailController.dispose();
+    _websiteController.dispose();
+    _addressController.dispose();
+    _otherInfoController.dispose();
+    for (final controller in _phoneControllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _populateFormFromOcr(ScanCardExtractResult result) {
+    _nameController.text = result.fullName;
+    _companyController.text = result.company;
+    _designationController.text = result.designation;
+    _emailController.text = result.email;
+    _websiteController.text = result.website;
+    _addressController.text = result.address;
+    _otherInfoController.text = result.otherInfo;
+
+    for (final controller in _phoneControllers) {
+      controller.dispose();
+    }
+    _phoneControllers.clear();
+
+    if (result.phoneNumbers.isEmpty) {
+      _phoneControllers.add(TextEditingController());
+    } else {
+      for (final phone in result.phoneNumbers) {
+        _phoneControllers.add(TextEditingController(text: phone));
+      }
+    }
+  }
+
+  Future<bool> _ensureCameraPermission() async {
+    if (_cameraPermissionGranted) {
+      return true;
+    }
+
+    final allowed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(
+              Icons.camera_alt_outlined,
+              color: AppColors.indigoPrimary,
+              size: 24,
+            ),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Camera Permission Required',
+                style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Allow AIx Connect to access your camera to detect and scan business cards? You can also upload images from your Gallery anytime.',
+          style: TextStyle(
+            fontSize: 14,
+            color: AppColors.textSecondary,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Deny'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.indigoPrimary,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Allow Camera'),
+          ),
+        ],
+      ),
+    );
+
+    if (allowed == true && mounted) {
+      setState(() {
+        _cameraPermissionGranted = true;
+      });
+      return true;
+    }
+
+    if (mounted) {
+      _showSnackBar(
+        'Camera permission denied. You can upload card images from Gallery.',
+        isError: true,
+      );
+    }
+    return false;
+  }
+
+  Future<void> _openCameraScanner({required bool isFront}) async {
+    final permitted = await _ensureCameraPermission();
+    if (!permitted || !mounted) return;
+
+    final sideLabel = isFront ? 'Front Side' : 'Back Side';
+
+    final captured = await Navigator.of(context).push<_CapturedCardData>(
+      MaterialPageRoute<_CapturedCardData>(
+        fullscreenDialog: true,
+        builder: (routeContext) => _CameraCapturePage(
+          sideLabel: sideLabel,
+          onUseGallery: () {
+            Navigator.of(routeContext).pop();
+            _pickFromGallery(isFront: isFront);
+          },
+        ),
+      ),
+    );
+
+    if (captured == null || !mounted) return;
+
+    final provider = context.read<ScanCardProvider>();
+    if (isFront) {
+      provider.setFrontImage(captured.bytes, captured.filename);
+    } else {
+      provider.setBackImage(captured.bytes, captured.filename);
+    }
+  }
+
+  Future<void> _pickFromGallery({required bool isFront}) async {
+    try {
+      final XFile? file = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 92,
+      );
+      if (file == null || !mounted) return;
+
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+
+      if (bytes.isEmpty) {
+        _showSnackBar('Selected image file is empty.', isError: true);
+        return;
+      }
+
+      if (bytes.length > _maxImageBytes) {
+        _showSnackBar('Image exceeds the 10 MB size limit.', isError: true);
+        return;
+      }
+
+      final provider = context.read<ScanCardProvider>();
+      final filename = file.name.isNotEmpty ? file.name : 'card_image.jpg';
+      if (isFront) {
+        provider.setFrontImage(bytes, filename);
+      } else {
+        provider.setBackImage(bytes, filename);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showSnackBar(
+        'Could not load the selected image. Please try another file.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _runOcrScan() async {
+    FocusScope.of(context).unfocus();
+    final provider = context.read<ScanCardProvider>();
+    final ok = await provider.scanCard(autoCrop: true);
+    if (!mounted) return;
+
+    if (ok && provider.extractedResult != null) {
+      setState(() {
+        _populateFormFromOcr(provider.extractedResult!);
+      });
+      _showSnackBar('Card text extracted. Please review and confirm.');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _extractedSectionKey.currentContext;
+        if (ctx != null && mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _saveContact() async {
+    FocusScope.of(context).unfocus();
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    final phones = _phoneControllers
+        .map((c) => c.text.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    final provider = context.read<ScanCardProvider>();
+    final ok = await provider.saveOrUpdateContact(
+      fullName: _nameController.text,
+      company: _companyController.text,
+      designation: _designationController.text,
+      phoneNumbers: phones,
+      email: _emailController.text,
+      website: _websiteController.text,
+      address: _addressController.text,
+      otherInfo: _otherInfoController.text,
+    );
+
+    if (!mounted) return;
+
+    if (ok && provider.saveSuccessMessage != null) {
+      context.read<DashboardProvider>().loadDashboard(force: true);
+      context.read<ContactsProvider>().loadContacts(force: true);
+      _showSnackBar(provider.saveSuccessMessage!);
+    }
+  }
+
+  void _resetScanner() {
+    context.read<ScanCardProvider>().resetAll();
+    _nameController.clear();
+    _companyController.clear();
+    _designationController.clear();
+    _emailController.clear();
+    _websiteController.clear();
+    _addressController.clear();
+    _otherInfoController.clear();
+    for (final c in _phoneControllers) {
+      c.dispose();
+    }
+    _phoneControllers.clear();
+  }
+
+  void _showSnackBar(String message, {bool isError = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? AppColors.error : AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _handleSessionExpired() async {
+    final auth = context.read<AuthProvider>();
+    await auth.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<ScanCardProvider>();
+
+    if (provider.sessionExpired) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleSessionExpired();
+      });
+    }
+
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final horizontalPadding = viewport.maxWidth >= 600 ? 24.0 : 16.0;
+        final isWide = viewport.maxWidth >= 760;
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 18,
+          ),
+          child: SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ScanHeaderBanner(
+                  hasResult: provider.extractedResult != null,
+                  onReset: provider.hasFrontImage ||
+                          provider.extractedResult != null
+                      ? _resetScanner
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                _ScanStepIndicator(
+                  currentStep: provider.savedContact != null
+                      ? 3
+                      : provider.extractedResult != null
+                          ? 2
+                          : provider.hasFrontImage
+                              ? 1
+                              : 0,
+                ),
+                const SizedBox(height: 16),
+                if (isWide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: CardSidePickerCard(
+                          title: 'Front Side of Business Card',
+                          subtitle: 'Mandatory • Clear photo of main details',
+                          isRequired: true,
+                          imageBytes: provider.frontBytes,
+                          filename: provider.frontFilename,
+                          isBusy: provider.isScanning || provider.isSaving,
+                          showCameraButton: true,
+                          onCameraTap: () => _openCameraScanner(isFront: true),
+                          onGalleryTap: () => _pickFromGallery(isFront: true),
+                          onRemoveTap: provider.removeFrontImage,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: CardSidePickerCard(
+                          title: 'Back Side of Business Card',
+                          subtitle: 'Optional • Skip if your card is single-sided',
+                          isRequired: false,
+                          imageBytes: provider.backBytes,
+                          filename: provider.backFilename,
+                          isBusy: provider.isScanning || provider.isSaving,
+                          showCameraButton: true,
+                          onCameraTap: () => _openCameraScanner(isFront: false),
+                          onGalleryTap: () => _pickFromGallery(isFront: false),
+                          onRemoveTap: provider.removeBackImage,
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  CardSidePickerCard(
+                    title: 'Front Side of Business Card',
+                    subtitle: 'Mandatory • Clear photo of main details',
+                    isRequired: true,
+                    imageBytes: provider.frontBytes,
+                    filename: provider.frontFilename,
+                    isBusy: provider.isScanning || provider.isSaving,
+                    showCameraButton: true,
+                    onCameraTap: () => _openCameraScanner(isFront: true),
+                    onGalleryTap: () => _pickFromGallery(isFront: true),
+                    onRemoveTap: provider.removeFrontImage,
+                  ),
+                  const SizedBox(height: 16),
+                  CardSidePickerCard(
+                    title: 'Back Side of Business Card',
+                    subtitle: 'Optional • Skip if your card is single-sided',
+                    isRequired: false,
+                    imageBytes: provider.backBytes,
+                    filename: provider.backFilename,
+                    isBusy: provider.isScanning || provider.isSaving,
+                    showCameraButton: true,
+                    onCameraTap: () => _openCameraScanner(isFront: false),
+                    onGalleryTap: () => _pickFromGallery(isFront: false),
+                    onRemoveTap: provider.removeBackImage,
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (provider.ocrError != null) ...[
+                  _StatusBanner(message: provider.ocrError!, isError: true),
+                  const SizedBox(height: 14),
+                ],
+                BrandButton(
+                  label: provider.hasBackImage
+                      ? 'Continue & Scan Both Sides'
+                      : 'Scan Front Card',
+                  isLoading: provider.isScanning,
+                  onPressed:
+                      provider.hasFrontImage && !provider.isScanning
+                          ? _runOcrScan
+                          : null,
+                ),
+                if (provider.isScanning) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Running Smart OCR and combining card details...',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+                if (provider.extractedResult != null) ...[
+                  const SizedBox(height: 22),
+                  KeyedSubtree(
+                    key: _extractedSectionKey,
+                    child: _ExtractedContactFormCard(
+                    formKey: _formKey,
+                    isWide: isWide,
+                    provider: provider,
+                    nameController: _nameController,
+                    companyController: _companyController,
+                    designationController: _designationController,
+                    emailController: _emailController,
+                    websiteController: _websiteController,
+                    addressController: _addressController,
+                    otherInfoController: _otherInfoController,
+                    phoneControllers: _phoneControllers,
+                    onAddPhone: () {
+                      setState(() {
+                        _phoneControllers.add(TextEditingController());
+                      });
+                    },
+                    onRemovePhone: (index) {
+                      setState(() {
+                        final removed = _phoneControllers.removeAt(index);
+                        removed.dispose();
+                      });
+                    },
+                    onSave: _saveContact,
+                  ),
+                  ),
+                ],
+                const SizedBox(height: 24),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ScanStepIndicator extends StatelessWidget {
+  const _ScanStepIndicator({required this.currentStep});
+
+  final int currentStep;
+
+  @override
+  Widget build(BuildContext context) {
+    const steps = ['1. Capture Card', '2. AI OCR Extract', '3. Review & Save'];
+
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: List.generate(steps.length, (index) {
+            final isDone = index < currentStep;
+            final isActive = index == currentStep;
+            final color = isDone
+                ? AppColors.success
+                : isActive
+                    ? AppColors.indigoPrimary
+                    : AppColors.textMuted;
+
+            return Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    isDone
+                        ? Icons.check_circle_rounded
+                        : isActive
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                    size: 16,
+                    color: color,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      steps[index],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            isActive || isDone ? FontWeight.w700 : FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+class _CapturedCardData {
+  const _CapturedCardData({required this.bytes, required this.filename});
+
+  final Uint8List bytes;
+  final String filename;
+}
+
+class _CameraCapturePage extends StatefulWidget {
+  const _CameraCapturePage({
+    required this.sideLabel,
+    required this.onUseGallery,
+  });
+
+  final String sideLabel;
+  final VoidCallback onUseGallery;
+
+  @override
+  State<_CameraCapturePage> createState() => _CameraCapturePageState();
+}
+
+class _CameraCapturePageState extends State<_CameraCapturePage> {
+  bool _unavailable = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF121626),
+        foregroundColor: Colors.white,
+        title: Text('Scan ${widget.sideLabel}'),
+      ),
+      body: SafeArea(
+        child: _unavailable
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_outlined,
+                        color: Colors.white70,
+                        size: 48,
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Camera is not available on this device.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 18),
+                      ElevatedButton.icon(
+                        onPressed: widget.onUseGallery,
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                        ),
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('Upload from Gallery'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: AutoCameraScannerWidget(
+                    isActive: true,
+                    isProcessingOcr: false,
+                    sideLabel: widget.sideLabel,
+                    onCardCaptured: (bytes, filename) async {
+                      if (!mounted) return;
+                      Navigator.of(context).pop(
+                        _CapturedCardData(bytes: bytes, filename: filename),
+                      );
+                    },
+                    onManualGalleryTap: widget.onUseGallery,
+                    onCameraUnavailable: () {
+                      if (mounted) {
+                        setState(() => _unavailable = true);
+                      }
+                    },
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _ScanHeaderBanner extends StatelessWidget {
+  const _ScanHeaderBanner({
+    required this.hasResult,
+    required this.onReset,
+  });
+
+  final bool hasResult;
+  final VoidCallback? onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: AppColors.primaryGradient,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.document_scanner_outlined,
+              color: Colors.white,
+              size: 26,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Smart Business Card Scanner',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  hasResult
+                      ? 'Review, edit, and save extracted contact details below.'
+                      : 'Tap Camera to scan automatically, or Gallery to upload an image.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.88),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onReset != null) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: onReset,
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              child: const Text('Reset'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ExtractedContactFormCard extends StatelessWidget {
+  const _ExtractedContactFormCard({
+    required this.formKey,
+    required this.isWide,
+    required this.provider,
+    required this.nameController,
+    required this.companyController,
+    required this.designationController,
+    required this.emailController,
+    required this.websiteController,
+    required this.addressController,
+    required this.otherInfoController,
+    required this.phoneControllers,
+    required this.onAddPhone,
+    required this.onRemovePhone,
+    required this.onSave,
+  });
+
+  final GlobalKey<FormState> formKey;
+  final bool isWide;
+  final ScanCardProvider provider;
+  final TextEditingController nameController;
+  final TextEditingController companyController;
+  final TextEditingController designationController;
+  final TextEditingController emailController;
+  final TextEditingController websiteController;
+  final TextEditingController addressController;
+  final TextEditingController otherInfoController;
+  final List<TextEditingController> phoneControllers;
+  final VoidCallback onAddPhone;
+  final void Function(int index) onRemovePhone;
+  final VoidCallback onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final extract = provider.extractedResult!;
+
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Form(
+          key: formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(
+                    Icons.edit_note_rounded,
+                    color: AppColors.indigoPrimary,
+                    size: 24,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Extracted Contact Details (Editable)',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Verify or correct any recognized fields before saving to your contacts.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              if (provider.saveError != null) ...[
+                _StatusBanner(message: provider.saveError!, isError: true),
+                const SizedBox(height: 14),
+              ],
+              if (provider.saveSuccessMessage != null) ...[
+                _StatusBanner(
+                  message: provider.saveSuccessMessage!,
+                  isError: false,
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (isWide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: BrandTextField(
+                        controller: nameController,
+                        label: 'Full Name *',
+                        hintText: 'Enter full name',
+                        prefixIcon: Icons.person_outline_rounded,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Full name is required.';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: BrandTextField(
+                        controller: companyController,
+                        label: 'Company Name',
+                        hintText: 'Enter company name',
+                        prefixIcon: Icons.business_outlined,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                BrandTextField(
+                  controller: nameController,
+                  label: 'Full Name *',
+                  hintText: 'Enter full name',
+                  prefixIcon: Icons.person_outline_rounded,
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Full name is required.';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 14),
+                BrandTextField(
+                  controller: companyController,
+                  label: 'Company Name',
+                  hintText: 'Enter company name',
+                  prefixIcon: Icons.business_outlined,
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (isWide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: BrandTextField(
+                        controller: designationController,
+                        label: 'Job Title / Designation',
+                        hintText: 'e.g. Founder, Director',
+                        prefixIcon: Icons.work_outline_rounded,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: BrandTextField(
+                        controller: emailController,
+                        label: 'Email Address',
+                        hintText: 'contact@company.com',
+                        prefixIcon: Icons.mail_outline_rounded,
+                        keyboardType: TextInputType.emailAddress,
+                        validator: (value) {
+                          final text = value?.trim() ?? '';
+                          if (text.isEmpty) return null;
+                          if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                              .hasMatch(text)) {
+                            return 'Enter a valid email address.';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                BrandTextField(
+                  controller: designationController,
+                  label: 'Job Title / Designation',
+                  hintText: 'e.g. Founder, Director',
+                  prefixIcon: Icons.work_outline_rounded,
+                ),
+                const SizedBox(height: 14),
+                BrandTextField(
+                  controller: emailController,
+                  label: 'Email Address',
+                  hintText: 'contact@company.com',
+                  prefixIcon: Icons.mail_outline_rounded,
+                  keyboardType: TextInputType.emailAddress,
+                  validator: (value) {
+                    final text = value?.trim() ?? '';
+                    if (text.isEmpty) return null;
+                    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                        .hasMatch(text)) {
+                      return 'Enter a valid email address.';
+                    }
+                    return null;
+                  },
+                ),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Phone Numbers',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: onAddPhone,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Add Phone'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ...List.generate(phoneControllers.length, (index) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextFormField(
+                    controller: phoneControllers[index],
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      hintText: '+91 9876543210',
+                      prefixIcon: const Icon(
+                        Icons.phone_outlined,
+                        size: 20,
+                        color: AppColors.textSecondary,
+                      ),
+                      suffixIcon: phoneControllers.length > 1
+                          ? IconButton(
+                              tooltip: 'Remove phone',
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: AppColors.error,
+                              ),
+                              onPressed: () => onRemovePhone(index),
+                            )
+                          : null,
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 6),
+              BrandTextField(
+                controller: websiteController,
+                label: 'Website',
+                hintText: 'https://company.com',
+                prefixIcon: Icons.language_rounded,
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Complete Address',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: addressController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  hintText: 'Street, City, State, PIN/ZIP',
+                  prefixIcon: Icon(
+                    Icons.location_on_outlined,
+                    size: 20,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Other Information / Notes',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: otherInfoController,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'Additional card details or notes',
+                  prefixIcon: Icon(
+                    Icons.notes_rounded,
+                    size: 20,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              if (extract.rawFrontText.isNotEmpty ||
+                  extract.rawBackText.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text(
+                    'View Raw OCR Text',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: SelectableText(
+                        [
+                          if (extract.rawFrontText.isNotEmpty)
+                            'FRONT:\n${extract.rawFrontText}',
+                          if (extract.rawBackText.isNotEmpty)
+                            'BACK:\n${extract.rawBackText}',
+                        ].join('\n\n'),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 18),
+              BrandButton(
+                label: provider.savedContact == null
+                    ? 'Save Contact'
+                    : 'Update Saved Contact',
+                isLoading: provider.isSaving,
+                onPressed: provider.isSaving ? null : onSave,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  const _StatusBanner({required this.message, required this.isError});
+
+  final String message;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isError ? AppColors.error : AppColors.success;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isError
+                ? Icons.error_outline_rounded
+                : Icons.check_circle_outline_rounded,
+            color: color,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: color,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,244 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/theme/app_colors.dart';
+import '../../services/card_frame_analyzer.dart';
+
+class AutoScannerOverlay extends StatelessWidget {
+  const AutoScannerOverlay({
+    super.key,
+    required this.status,
+    required this.stableCount,
+    required this.stabilityThreshold,
+    required this.isProcessing,
+    required this.sideLabel,
+    this.detectedCorners,
+  });
+
+  final CardDetectionStatus status;
+  final int stableCount;
+  final int stabilityThreshold;
+  final bool isProcessing;
+  final String sideLabel;
+  final CardCorners? detectedCorners;
+
+  String get _statusText {
+    if (isProcessing) {
+      return 'Processing your card...';
+    }
+    switch (status) {
+      case CardDetectionStatus.searching:
+        return 'Position your business card inside the frame.';
+      case CardDetectionStatus.lowLight:
+        return 'Improve lighting for clearer detection.';
+      case CardDetectionStatus.blurry:
+        return 'Please hold the card steady.';
+      case CardDetectionStatus.detected:
+        return 'Card detected.';
+      case CardDetectionStatus.stabilizing:
+        return 'Hold steady...';
+      case CardDetectionStatus.readyToCapture:
+        return 'Capturing automatically...';
+    }
+  }
+
+  Color get _frameColor {
+    if (isProcessing) return AppColors.ceruleanAccent;
+    switch (status) {
+      case CardDetectionStatus.readyToCapture:
+        return AppColors.success;
+      case CardDetectionStatus.detected:
+      case CardDetectionStatus.stabilizing:
+        return AppColors.ceruleanAccent;
+      case CardDetectionStatus.lowLight:
+      case CardDetectionStatus.blurry:
+        return AppColors.amberGold;
+      case CardDetectionStatus.searching:
+        return Colors.white.withValues(alpha: 0.85);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomPaint(
+          painter: _ScannerGuidePainter(
+            frameColor: _frameColor,
+            detectedCorners: detectedCorners,
+          ),
+        ),
+        Positioned(
+          top: 14,
+          left: 14,
+          right: 14,
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.68),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: _frameColor.withValues(alpha: 0.7)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: _frameColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '$sideLabel • $_statusText',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!isProcessing &&
+                  (status == CardDetectionStatus.detected ||
+                      status == CardDetectionStatus.stabilizing ||
+                      status == CardDetectionStatus.readyToCapture)) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(stabilityThreshold, (index) {
+                    final active = index < stableCount;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: active ? 18 : 8,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: active
+                            ? AppColors.success
+                            : Colors.white.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    );
+                  }),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (isProcessing)
+          Container(
+            color: Colors.black.withValues(alpha: 0.45),
+            child: const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'Processing your card...',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ScannerGuidePainter extends CustomPainter {
+  const _ScannerGuidePainter({
+    required this.frameColor,
+    this.detectedCorners,
+  });
+
+  final Color frameColor;
+  final CardCorners? detectedCorners;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final guideWidth = size.width * 0.86;
+    final guideHeight = (guideWidth / 1.58).clamp(120.0, size.height * 0.68);
+    final guideRect = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height / 2),
+      width: guideWidth,
+      height: guideHeight,
+    );
+
+    // Subtle dark vignette outside guide frame
+    final outerPath = Path()..addRect(Offset.zero & size);
+    final innerPath = Path()
+      ..addRRect(RRect.fromRectAndRadius(guideRect, const Radius.circular(14)));
+    final maskPath = Path.combine(PathOperation.difference, outerPath, innerPath);
+    canvas.drawPath(
+      maskPath,
+      Paint()..color = Colors.black.withValues(alpha: 0.42),
+    );
+
+    // Dashed/subtle guide border
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(guideRect, const Radius.circular(14)),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.35)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // Corner brackets (use detected corners if present, otherwise guide rect)
+    final rect = detectedCorners != null
+        ? Rect.fromLTRB(
+            detectedCorners!.boundingRect.left * size.width,
+            detectedCorners!.boundingRect.top * size.height,
+            detectedCorners!.boundingRect.right * size.width,
+            detectedCorners!.boundingRect.bottom * size.height,
+          )
+        : guideRect;
+
+    final cornerPaint = Paint()
+      ..color = frameColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round;
+
+    const len = 24.0;
+    // Top-left
+    canvas.drawLine(rect.topLeft, rect.topLeft + const Offset(len, 0), cornerPaint);
+    canvas.drawLine(rect.topLeft, rect.topLeft + const Offset(0, len), cornerPaint);
+    // Top-right
+    canvas.drawLine(rect.topRight, rect.topRight + const Offset(-len, 0), cornerPaint);
+    canvas.drawLine(rect.topRight, rect.topRight + const Offset(0, len), cornerPaint);
+    // Bottom-left
+    canvas.drawLine(rect.bottomLeft, rect.bottomLeft + const Offset(len, 0), cornerPaint);
+    canvas.drawLine(rect.bottomLeft, rect.bottomLeft + const Offset(0, -len), cornerPaint);
+    // Bottom-right
+    canvas.drawLine(rect.bottomRight, rect.bottomRight + const Offset(-len, 0), cornerPaint);
+    canvas.drawLine(rect.bottomRight, rect.bottomRight + const Offset(0, -len), cornerPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScannerGuidePainter oldDelegate) {
+    return oldDelegate.frameColor != frameColor ||
+        oldDelegate.detectedCorners != detectedCorners;
+  }
+}

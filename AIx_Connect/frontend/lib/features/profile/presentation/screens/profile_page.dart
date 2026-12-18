@@ -1,0 +1,665 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../../../core/config/app_config.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../auth/data/models/user_model.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../auth/presentation/screens/forgot_password_screen.dart';
+import '../../../auth/presentation/screens/login_screen.dart';
+
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  bool _isRefreshing = false;
+
+  String _formatDate(DateTime dt) {
+    final local = dt.toLocal();
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[local.month - 1]} ${local.day}, ${local.year}';
+  }
+
+  Future<void> _refreshProfile() async {
+    if (_isRefreshing) return;
+    setState(() => _isRefreshing = true);
+    await context.read<AuthProvider>().initializeSession();
+    if (!mounted) return;
+    setState(() => _isRefreshing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Profile refreshed from server.'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _copyText(String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label copied to clipboard.'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _confirmAndLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign Out'),
+        content: const Text(
+          'Are you sure you want to sign out of your AIx Connect session?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.magentaRose,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    await context.read<AuthProvider>().logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+  }
+
+  void _showLegalSheet(String title, String body) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              body,
+              style: const TextStyle(
+                fontSize: 14,
+                color: AppColors.textSecondary,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final user = auth.user;
+
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final horizontalPadding = viewport.maxWidth >= 600 ? 24.0 : 16.0;
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 18,
+          ),
+          child: SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _ProfileHeaderCard(
+                    user: user,
+                    onCopyConnectLink: user == null
+                        ? null
+                        : () => _copyText(
+                              'Connect Link',
+                              'https://aixconnect.app/connect/${user.id}',
+                            ),
+                    onRefresh: _isRefreshing ? null : _refreshProfile,
+                    isRefreshing: _isRefreshing,
+                  ),
+                  const SizedBox(height: 16),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth >= 760;
+                      final accountCard = _AccountDetailsCard(
+                        user: user,
+                        formatDate: _formatDate,
+                        onCopyId: user == null
+                            ? null
+                            : () => _copyText('Account ID', user.id),
+                      );
+                      final securityCard = _SecurityAndPreferencesCard(
+                        isLoading: auth.isLoading,
+                        onResetPassword: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ForgotPasswordScreen(),
+                            ),
+                          );
+                        },
+                        onShowTerms: () => _showLegalSheet(
+                          'Terms of Service',
+                          'By using AIx Connect, you agree to use your business networking workspace responsibly and protect shared contact data.',
+                        ),
+                        onShowPrivacy: () => _showLegalSheet(
+                          'Privacy Policy',
+                          'Your credentials are encrypted with Argon2id and your session JWT is stored using platform-backed secure storage.',
+                        ),
+                        onLogout: _confirmAndLogout,
+                      );
+
+                      if (!isWide) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            accountCard,
+                            const SizedBox(height: 16),
+                            securityCard,
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: accountCard),
+                          const SizedBox(width: 16),
+                          Expanded(child: securityCard),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+          );
+      },
+    );
+  }
+}
+
+class _ProfileHeaderCard extends StatelessWidget {
+  const _ProfileHeaderCard({
+    required this.user,
+    required this.onCopyConnectLink,
+    required this.onRefresh,
+    required this.isRefreshing,
+  });
+
+  final UserModel? user;
+  final VoidCallback? onCopyConnectLink;
+  final VoidCallback? onRefresh;
+  final bool isRefreshing;
+
+  @override
+  Widget build(BuildContext context) {
+    final name =
+        (user?.fullName.trim().isNotEmpty ?? false) ? user!.fullName : 'User';
+    final email = user?.email ?? 'Not signed in';
+    final isActive = user?.isActive ?? false;
+
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppColors.primaryGradient,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.22),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 32,
+                backgroundColor: Colors.white.withValues(alpha: 0.22),
+                child: Text(
+                  name[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isActive
+                                ? Icons.verified_rounded
+                                : Icons.pause_circle_outline_rounded,
+                            color: Colors.white,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            isActive ? 'Active Account' : 'Inactive Account',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              ElevatedButton.icon(
+                onPressed: onCopyConnectLink,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppColors.indigoPrimary,
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                icon: const Icon(Icons.link_rounded, size: 18),
+                label: const Text('Copy Connect Link'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onRefresh,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: isRefreshing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(isRefreshing ? 'Refreshing...' : 'Refresh Profile'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountDetailsCard extends StatelessWidget {
+  const _AccountDetailsCard({
+    required this.user,
+    required this.formatDate,
+    required this.onCopyId,
+  });
+
+  final UserModel? user;
+  final String Function(DateTime) formatDate;
+  final VoidCallback? onCopyId;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Account Information',
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _InfoRow(
+            icon: Icons.person_outline_rounded,
+            label: 'Full Name',
+            value: user?.fullName ?? '—',
+          ),
+          const Divider(height: 22, color: AppColors.borderLight),
+          _InfoRow(
+            icon: Icons.mail_outline_rounded,
+            label: 'Email Address',
+            value: user?.email ?? '—',
+          ),
+          const Divider(height: 22, color: AppColors.borderLight),
+          _InfoRow(
+            icon: Icons.badge_outlined,
+            label: 'Account ID',
+            value: user?.id ?? '—',
+            trailing: onCopyId == null
+                ? null
+                : IconButton(
+                    tooltip: 'Copy Account ID',
+                    icon: const Icon(
+                      Icons.copy_rounded,
+                      size: 18,
+                      color: AppColors.indigoPrimary,
+                    ),
+                    onPressed: onCopyId,
+                  ),
+          ),
+          const Divider(height: 22, color: AppColors.borderLight),
+          _InfoRow(
+            icon: Icons.calendar_today_outlined,
+            label: 'Member Since',
+            value: user != null ? formatDate(user!.createdAt) : '—',
+          ),
+          const Divider(height: 22, color: AppColors.borderLight),
+          _InfoRow(
+            icon: Icons.update_rounded,
+            label: 'Last Updated',
+            value: user != null ? formatDate(user!.updatedAt) : '—',
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+class _SecurityAndPreferencesCard extends StatelessWidget {
+  const _SecurityAndPreferencesCard({
+    required this.isLoading,
+    required this.onResetPassword,
+    required this.onShowTerms,
+    required this.onShowPrivacy,
+    required this.onLogout,
+  });
+
+  final bool isLoading;
+  final VoidCallback onResetPassword;
+  final VoidCallback onShowTerms;
+  final VoidCallback onShowPrivacy;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Security & Preferences',
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(
+              Icons.shield_outlined,
+              color: AppColors.success,
+            ),
+            title: const Text(
+              'Session Protection',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            subtitle: const Text(
+              'JWT Bearer auth stored in encrypted platform storage',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+            ),
+          ),
+          const Divider(height: 12, color: AppColors.borderLight),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            onTap: onResetPassword,
+            leading: const Icon(
+              Icons.lock_reset_rounded,
+              color: AppColors.indigoPrimary,
+            ),
+            title: const Text(
+              'Password Recovery',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            subtitle: const Text(
+              'Open password reset flow',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const Divider(height: 12, color: AppColors.borderLight),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            onTap: onShowPrivacy,
+            leading: const Icon(
+              Icons.privacy_tip_outlined,
+              color: AppColors.ceruleanAccent,
+            ),
+            title: const Text(
+              'Privacy Policy',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const Divider(height: 12, color: AppColors.borderLight),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            onTap: onShowTerms,
+            leading: const Icon(
+              Icons.description_outlined,
+              color: AppColors.amberGold,
+            ),
+            title: const Text(
+              'Terms of Service',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const Divider(height: 12, color: AppColors.borderLight),
+          _InfoRow(
+            icon: Icons.dns_outlined,
+            label: 'Connected API',
+            value: AppConfig.apiBaseUrl,
+          ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: isLoading ? null : onLogout,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.magentaRose,
+                side: const BorderSide(color: AppColors.magentaRose),
+                minimumSize: const Size(double.infinity, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: const Icon(Icons.logout_rounded, size: 19),
+              label: const Text(
+                'Sign Out',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: AppColors.textSecondary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+  }
+}

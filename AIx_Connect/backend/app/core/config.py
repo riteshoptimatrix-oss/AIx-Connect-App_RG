@@ -1,0 +1,60 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV_FILE),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    APP_NAME: str = "AIx Connect API"
+    APP_VERSION: str = "1.0.0"
+    ENVIRONMENT: str = "development"
+    DEBUG: bool = False
+
+    MONGODB_URL: str = Field(..., min_length=1)
+    MONGODB_DB_NAME: str = Field(default="aix_connect", min_length=1)
+
+    JWT_SECRET_KEY: str = Field(..., min_length=32)
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=1440, ge=1)
+
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:8080"
+
+    # Optional Gemini AI Card Parser
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
+    @field_validator("JWT_SECRET_KEY")
+    @classmethod
+    def validate_jwt_secret(cls, value: str) -> str:
+        if value.startswith("CHANGE_ME"):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a secure random value, not the placeholder."
+            )
+        return value
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        return [
+            origin.strip()
+            for origin in self.CORS_ORIGINS.split(",")
+            if origin.strip()
+        ]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()

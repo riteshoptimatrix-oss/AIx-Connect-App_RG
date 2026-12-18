@@ -1,0 +1,377 @@
+import asyncio
+from io import BytesIO
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException, UploadFile, status
+from PIL import Image, UnidentifiedImageError
+
+from app.schemas.scan_card import ScanCardExtractResponse
+from app.services.ai_card_parser import parse_with_gemini_api
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"}
+ALLOWED_CONTENT_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+}
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_URL_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?[A-Za-z0-9\-]+\.[A-Za-z]{2,}(?:/[^\s,;]*)?",
+    re.IGNORECASE,
+)
+_PHONE_RE = re.compile(
+    r"(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{2,5}\)?[\s.\-]?)?\d{3,5}[\s.\-]?\d{3,5}"
+)
+
+_DESIGNATION_KEYWORDS = (
+    "ceo",
+    "cto",
+    "cfo",
+    "coo",
+    "founder",
+    "co-founder",
+    "director",
+    "manager",
+    "engineer",
+    "developer",
+    "architect",
+    "consultant",
+    "partner",
+    "president",
+    "vice president",
+    "vp",
+    "head",
+    "lead",
+    "designer",
+    "analyst",
+    "officer",
+    "coordinator",
+    "specialist",
+    "executive",
+    "owner",
+    "proprietor",
+    "advocate",
+    "doctor",
+    "dr.",
+    "professor",
+    "sales",
+    "marketing",
+)
+
+_COMPANY_KEYWORDS = (
+    "pvt",
+    "ltd",
+    "llc",
+    "inc",
+    "corp",
+    "llp",
+    "solutions",
+    "technologies",
+    "technology",
+    "tech",
+    "systems",
+    "group",
+    "enterprises",
+    "enterprise",
+    "studio",
+    "labs",
+    "agency",
+    "associates",
+    "consultancy",
+    "consulting",
+    "services",
+    "industries",
+    "ventures",
+    "digital",
+    "connect",
+)
+
+_ADDRESS_KEYWORDS = (
+    "road",
+    "rd",
+    "street",
+    "st",
+    "ave",
+    "avenue",
+    "floor",
+    "flr",
+    "suite",
+    "plot",
+    "sector",
+    "block",
+    "phase",
+    "nagar",
+    "park",
+    "plaza",
+    "tower",
+    "building",
+    "bldg",
+    "complex",
+    "near",
+    "opp",
+    "opposite",
+    "dist",
+    "pin",
+    "india",
+    "usa",
+    "uk",
+)
+
+_ocr_engine: Any = None
+
+
+def _get_ocr_engine() -> Any:
+    """Lazy-initialize the RapidOCR engine once per process."""
+    global _ocr_engine
+    if _ocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _ocr_engine = RapidOCR()
+    return _ocr_engine
+
+
+async def validate_and_read_image(upload: UploadFile, field_name: str) -> Tuple[bytes, str]:
+    """Validate uploaded image format, size, and integrity."""
+    filename = (upload.filename or "").strip()
+    ext = Path(filename).suffix.lower()
+    content_type = (upload.content_type or "").lower().split(";")[0].strip()
+
+    if ext and ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported file format for {field_name}. Allowed: JPG, JPEG, PNG, WEBP, BMP, TIFF.",
+        )
+
+    if content_type and content_type not in ALLOWED_CONTENT_TYPES:
+        # Allow octet-stream when extension is valid (common on mobile/desktop pickers)
+        if not (content_type == "application/octet-stream" and ext in ALLOWED_EXTENSIONS):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=f"Unsupported media type '{content_type}' for {field_name}.",
+            )
+
+    raw_bytes = await upload.read()
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Uploaded {field_name} is empty.",
+        )
+
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"{field_name} exceeds the 10 MB size limit.",
+        )
+
+    try:
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img.verify()
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img.convert("RGB")
+    except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{field_name} is corrupted or not a valid image file.",
+        ) from exc
+
+    safe_ext = ext if ext in ALLOWED_EXTENSIONS else ".png"
+    return raw_bytes, safe_ext
+
+
+def _run_ocr_on_bytes(raw_bytes: bytes, ext: str) -> List[str]:
+    """Write bytes to a safe temp file, run RapidOCR, and clean up."""
+    temp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            tmp.write(raw_bytes)
+            temp_path = tmp.name
+
+        engine = _get_ocr_engine()
+        result, _ = engine(temp_path)
+        if not result:
+            return []
+
+        lines: List[str] = []
+        for item in result:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                text = str(item[1]).strip()
+                if text:
+                    lines.append(text)
+        return lines
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def parse_business_card_lines(
+    front_lines: List[str],
+    back_lines: Optional[List[str]] = None,
+) -> ScanCardExtractResponse:
+    """Combine and parse OCR lines from front and optional back card sides."""
+    back_lines = back_lines or []
+    all_lines = [*front_lines, *back_lines]
+
+    emails: List[str] = []
+    seen_emails: set[str] = set()
+    websites: List[str] = []
+    seen_websites: set[str] = set()
+    phones: List[str] = []
+    seen_phone_digits: set[str] = set()
+
+    remaining_lines: List[str] = []
+
+    for line in all_lines:
+        cleaned_line = " ".join(line.split())
+        if not cleaned_line:
+            continue
+
+        line_consumed = False
+
+        # Extract emails
+        for match in _EMAIL_RE.findall(cleaned_line):
+            lower_email = match.lower()
+            if lower_email not in seen_emails:
+                seen_emails.add(lower_email)
+                emails.append(lower_email)
+            line_consumed = True
+
+        # Extract websites (ignore substrings of already-extracted emails)
+        line_without_emails = _EMAIL_RE.sub(" ", cleaned_line)
+        for match in _URL_RE.findall(line_without_emails):
+            candidate = match.strip(".,;)")
+            if "@" in candidate or len(candidate) < 4:
+                continue
+            normalized = candidate.lower()
+            if not normalized.startswith(("http://", "https://")):
+                normalized_key = normalized.removeprefix("www.")
+            else:
+                normalized_key = normalized.split("://", 1)[1].removeprefix("www.")
+            if normalized_key not in seen_websites:
+                seen_websites.add(normalized_key)
+                websites.append(candidate)
+            line_consumed = True
+
+        # Extract phone numbers
+        for match in _PHONE_RE.findall(cleaned_line):
+            candidate = match.strip()
+            digits = "".join(ch for ch in candidate if ch.isdigit())
+            # Business card phones typically have 7..15 digits
+            if 7 <= len(digits) <= 15:
+                if digits not in seen_phone_digits:
+                    seen_phone_digits.add(digits)
+                    phones.append(candidate)
+                line_consumed = True
+
+        if not line_consumed:
+            remaining_lines.append(cleaned_line)
+
+    designation = ""
+    company = ""
+    full_name = ""
+    address_parts: List[str] = []
+    other_parts: List[str] = []
+
+    for line in remaining_lines:
+        lower = line.lower()
+
+        # Check address indicators or 6-digit PIN / 5-digit ZIP with comma
+        has_address_kw = any(
+            re.search(rf"\b{re.escape(kw)}\b", lower) for kw in _ADDRESS_KEYWORDS
+        )
+        has_postal_code = bool(re.search(r"\b\d{5,6}\b", line)) and (
+            "," in line or len(line.split()) >= 3
+        )
+        if has_address_kw or has_postal_code:
+            if line not in address_parts:
+                address_parts.append(line)
+            continue
+
+        # Check designation
+        if not designation and any(
+            re.search(rf"\b{re.escape(kw)}\b", lower)
+            for kw in _DESIGNATION_KEYWORDS
+        ):
+            designation = line
+            continue
+
+        # Check company keywords
+        if not company and any(
+            re.search(rf"\b{re.escape(kw)}\b", lower) for kw in _COMPANY_KEYWORDS
+        ):
+            company = line
+            continue
+
+        # Candidate for full name: 2..4 alphabetic words, mostly capitalized
+        words = [w for w in re.split(r"\s+", line) if w]
+        alpha_words = [w for w in words if re.match(r"^[A-Za-z.\-']+$", w)]
+        if (
+            not full_name
+            and 2 <= len(words) <= 4
+            and len(alpha_words) == len(words)
+            and not any(ch.isdigit() for ch in line)
+        ):
+            full_name = line
+            continue
+
+        if not company and len(line) <= 45 and not any(ch.isdigit() for ch in line):
+            company = line
+            continue
+
+        if line not in other_parts:
+            other_parts.append(line)
+
+    return ScanCardExtractResponse(
+        full_name=full_name,
+        company=company,
+        designation=designation,
+        phone_numbers=phones,
+        email=emails[0] if emails else "",
+        website=websites[0] if websites else "",
+        address=", ".join(address_parts),
+        other_info="\n".join(other_parts),
+        raw_front_text="\n".join(front_lines),
+        raw_back_text="\n".join(back_lines),
+    )
+
+
+async def extract_card_information(
+    front_bytes: bytes,
+    front_ext: str,
+    back_bytes: Optional[bytes] = None,
+    back_ext: Optional[str] = None,
+) -> ScanCardExtractResponse:
+    """Run OCR on front and optional back card images asynchronously."""
+    try:
+        front_lines = await asyncio.to_thread(_run_ocr_on_bytes, front_bytes, front_ext)
+        back_lines: List[str] = []
+        if back_bytes is not None and back_ext is not None:
+            back_lines = await asyncio.to_thread(_run_ocr_on_bytes, back_bytes, back_ext)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="OCR processing failed while analyzing the card image.",
+        ) from exc
+
+    if not front_lines and not back_lines:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No readable text found on the provided business card image(s).",
+        )
+
+    ai_result = await parse_with_gemini_api(front_lines, back_lines)
+    if ai_result is not None:
+        return ai_result
+
+    return parse_business_card_lines(front_lines, back_lines)

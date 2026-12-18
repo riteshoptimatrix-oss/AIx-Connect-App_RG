@@ -1,0 +1,170 @@
+from datetime import datetime, timezone
+from typing import Any, Dict, Tuple
+
+import jwt
+from bson import ObjectId
+from bson.errors import InvalidId
+from fastapi import HTTPException, status
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
+
+from app.core.config import get_settings
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    needs_rehash,
+    verify_password,
+)
+from app.models.user import new_user_document, serialize_user_document
+from app.schemas.auth import (
+    AuthTokenResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
+    UserResponse,
+)
+
+
+class AuthService:
+    """Business logic for user registration, login, session validation, and logout."""
+
+    def __init__(self, db: AsyncIOMotorDatabase) -> None:
+        self.db = db
+        self.users = db["users"]
+        self.revoked_tokens = db["revoked_tokens"]
+
+    async def register_user(self, payload: UserRegisterRequest) -> AuthTokenResponse:
+        existing = await self.users.find_one({"email": payload.email})
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists.",
+            )
+
+        password_hash = hash_password(payload.password)
+        user_doc = new_user_document(
+            full_name=payload.full_name,
+            email=payload.email,
+            password_hash=password_hash,
+        )
+
+        try:
+            result = await self.users.insert_one(user_doc)
+        except DuplicateKeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists.",
+            ) from exc
+
+        user_doc["_id"] = result.inserted_id
+        user_data = serialize_user_document(user_doc)
+        return self._build_token_response(user_data)
+
+    async def authenticate_user(self, payload: UserLoginRequest) -> AuthTokenResponse:
+        user_doc = await self.users.find_one({"email": payload.email})
+        if user_doc is None or not verify_password(
+            payload.password, user_doc.get("password_hash", "")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if not user_doc.get("is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account has been deactivated.",
+            )
+
+        if needs_rehash(user_doc["password_hash"]):
+            await self.users.update_one(
+                {"_id": user_doc["_id"]},
+                {
+                    "$set": {
+                        "password_hash": hash_password(payload.password),
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+
+        user_data = serialize_user_document(user_doc)
+        return self._build_token_response(user_data)
+
+    async def verify_token_and_get_user(
+        self, token: str
+    ) -> Tuple[UserResponse, Dict[str, Any]]:
+        credentials_exc = HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+        try:
+            payload = decode_access_token(token)
+        except jwt.ExpiredSignatureError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has expired. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+        except jwt.InvalidTokenError as exc:
+            raise credentials_exc from exc
+
+        jti = payload.get("jti")
+        sub = payload.get("sub")
+        if not jti or not sub:
+            raise credentials_exc
+
+        revoked = await self.revoked_tokens.find_one({"jti": jti}, {"_id": 1})
+        if revoked is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        try:
+            object_id = ObjectId(sub)
+        except InvalidId as exc:
+            raise credentials_exc from exc
+
+        user_doc = await self.users.find_one({"_id": object_id})
+        if user_doc is None:
+            raise credentials_exc
+
+        if not user_doc.get("is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account has been deactivated.",
+            )
+
+        user_data = serialize_user_document(user_doc)
+        return UserResponse(**user_data), payload
+
+    async def logout_token(self, token_payload: Dict[str, Any]) -> None:
+        jti = token_payload["jti"]
+        exp_ts = token_payload["exp"]
+        expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+        await self.revoked_tokens.update_one(
+            {"jti": jti},
+            {
+                "$setOnInsert": {
+                    "jti": jti,
+                    "expires_at": expires_at,
+                    "revoked_at": datetime.now(timezone.utc),
+                }
+            },
+            upsert=True,
+        )
+
+    @staticmethod
+    def _build_token_response(user_data: Dict[str, Any]) -> AuthTokenResponse:
+        settings = get_settings()
+        token, _, _ = create_access_token(subject=user_data["id"])
+        return AuthTokenResponse(
+            access_token=token,
+            token_type="bearer",
+            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            user=UserResponse(**user_data),
+        )

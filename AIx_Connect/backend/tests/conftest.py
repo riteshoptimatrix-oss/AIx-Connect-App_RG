@@ -1,0 +1,38 @@
+import os
+from typing import AsyncIterator
+
+import pytest
+import pytest_asyncio
+from asgi_lifespan import LifespanManager
+from httpx import ASGITransport, AsyncClient
+
+os.environ.setdefault("MONGODB_URL", "mongodb://localhost:27017")
+os.environ["MONGODB_DB_NAME"] = "aix_connect_test"
+os.environ.setdefault(
+    "JWT_SECRET_KEY",
+    "test_only_secret_key_for_pytest_suite_32bytes_minimum",
+)
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
+os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
+
+from app.core.config import get_settings  # noqa: E402
+from app.database.mongodb import mongodb  # noqa: E402
+from app.main import create_app  # noqa: E402
+
+
+@pytest_asyncio.fixture
+async def client() -> AsyncIterator[AsyncClient]:
+    """Provide an AsyncClient wired to the FastAPI app and a clean test MongoDB."""
+    get_settings.cache_clear()
+    app = create_app()
+    async with LifespanManager(app) as manager:
+        db = mongodb.get_database()
+        await db["users"].delete_many({})
+        await db["revoked_tokens"].delete_many({})
+        await db["contacts"].delete_many({})
+        transport = ASGITransport(app=manager.app)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            yield ac
+        await db["users"].delete_many({})
+        await db["revoked_tokens"].delete_many({})
+        await db["contacts"].delete_many({})
