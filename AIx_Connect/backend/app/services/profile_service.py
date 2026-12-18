@@ -18,6 +18,11 @@ from app.schemas.auth import (
     BusinessProfileUpsertRequest,
     UserResponse,
 )
+from app.services.location_service import (
+    extract_coords_from_text,
+    extract_plot_and_area,
+    geocode_with_nominatim_detailed,
+)
 
 
 class ProfileService:
@@ -100,6 +105,20 @@ class ProfileService:
             )
 
         now = datetime.now(timezone.utc)
+        area, plot_no = extract_plot_and_area(address=payload.business_address)
+        coords = extract_coords_from_text(payload.google_maps_link)
+        if coords is None:
+            try:
+                geo = await geocode_with_nominatim_detailed(
+                    address=payload.business_address,
+                    area=area,
+                    company=payload.business_name,
+                )
+                if geo is not None:
+                    coords = (geo[0], geo[1])
+            except Exception:
+                coords = None
+
         business_doc: Dict[str, Any] = {
             "full_name": payload.full_name,
             "business_name": payload.business_name,
@@ -110,6 +129,10 @@ class ProfileService:
             "email_address": payload.email_address,
             "google_maps_link": payload.google_maps_link,
             "business_categories": payload.business_categories,
+            "area": area,
+            "plot_no": plot_no,
+            "latitude": coords[0] if coords else None,
+            "longitude": coords[1] if coords else None,
             "updated_at": now,
         }
 

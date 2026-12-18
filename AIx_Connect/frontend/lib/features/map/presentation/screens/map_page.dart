@@ -15,6 +15,8 @@ import '../../../connections/presentation/screens/private_chat_page.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../contacts/presentation/screens/add_contact_page.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../media/data/models/company_media_models.dart';
+import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../../../qr/presentation/screens/qr_scanner_page.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
@@ -236,6 +238,57 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  void _openProfileAndMedia(MapContact contact) {
+    final provider = context.read<MapProvider>();
+    showCompanyProfileMediaSheet(
+      context,
+      ownerUserId: contact.isConnection ? contact.ownerUserId : null,
+      contactId: contact.isConnection ? null : contact.id,
+      allowUploadToContact: !contact.isConnection,
+      initialProfile: CompanyProfileSummaryModel(
+        ownerUserId: contact.ownerUserId ?? contact.userId,
+        contactId: contact.isConnection ? null : contact.id,
+        sourceType: contact.sourceType,
+        contactName: contact.fullName,
+        businessName: contact.company,
+        username: contact.username,
+        headline: contact.designation,
+        businessCategories: contact.businessCategories,
+        mobileNumber: contact.primaryPhone,
+        additionalMobileNumbers: contact.phoneNumbers.length > 1
+            ? contact.phoneNumbers.sublist(1)
+            : const [],
+        businessAddress: contact.address,
+        area: contact.area,
+        plotNo: contact.plotNo,
+        website: contact.website,
+        email: contact.email,
+        googleMapsLink: contact.mapUrl,
+      ),
+      onMessageTap: contact.isConnection && contact.ownerUserId != null
+          ? () {
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => PrivateChatPage(
+                    targetUser: PublicUserProfile(
+                      id: contact.ownerUserId!,
+                      fullName: contact.fullName,
+                      username: contact.username,
+                      email: contact.email,
+                      headline: contact.designation,
+                      company: contact.company,
+                      relationshipStatus: 'CONNECTED',
+                      connectionId: contact.connectionId,
+                    ),
+                  ),
+                ),
+              );
+            }
+          : null,
+      onUploadedRefresh: () => provider.loadMapContacts(force: true),
+    );
+  }
+
   void _recenterMap(MapProvider provider) {
     final target = provider.initialMapCenter;
     final zoom = provider.userPosition != null ? 11.8 : 11.5;
@@ -416,6 +469,29 @@ class _MapPageState extends State<MapPage> {
               ? AskMyNetworkResultsView(
                   provider: provider,
                   onBackToMap: () => provider.clearAskNetwork(),
+                  onShowAllOnMap: () {
+                    provider.showAskResultsOnMap(provider.askNetworkResults);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _fitPinsAndUser(provider);
+                    });
+                  },
+                  onShowItemOnMap: (item) {
+                    provider.showAskResultsOnMap(
+                      provider.askNetworkResults,
+                      focusItem: item,
+                    );
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) return;
+                      if (item.hasCoordinates && _mapReady) {
+                        _mapController.move(
+                          LatLng(item.latitude!, item.longitude!),
+                          14.0,
+                        );
+                      } else {
+                        _fitPinsAndUser(provider);
+                      }
+                    });
+                  },
                   onMessageConnection: (item) {
                     if (item.userId == null) return;
                     Navigator.of(context).push<void>(
@@ -752,6 +828,7 @@ class _MapPageState extends State<MapPage> {
                 onCall: () => _callContact(selected),
                 onDirections: () => _openDirections(selected),
                 onOpenGoogleMaps: () => _openInGoogleMaps(selected),
+                onOpenProfileMedia: () => _openProfileAndMedia(selected),
                 onLocate: () async {
                   final ok = await provider.locateSingleContact(selected.id);
                   if (!mounted) return;
@@ -980,6 +1057,7 @@ class _MapPageState extends State<MapPage> {
                         onCall: () => _callContact(contact),
                         onDirections: () => _openDirections(contact),
                         onOpenGoogleMaps: () => _openInGoogleMaps(contact),
+                        onOpenProfileMedia: () => _openProfileAndMedia(contact),
                       ),
                     );
                   }),
@@ -1135,6 +1213,23 @@ class _MapControlsHeader extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                 ],
+                if (provider.networkHighlightCount > 0) ...[
+                  FilterChip(
+                    avatar: const Icon(Icons.hub_outlined, size: 16),
+                    label: Text('Network (${provider.networkHighlightCount})'),
+                    selected: provider.filterNetworkOnly,
+                    onSelected: provider.setFilterNetworkOnly,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (provider.hasAskOverlay) ...[
+                  InputChip(
+                    avatar: const Icon(Icons.filter_alt_outlined, size: 15),
+                    label: Text('Ask Results (${provider.askOverlayCount})'),
+                    onDeleted: provider.clearAskOverlay,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 ChoiceChip(
                   label: const Text('All Areas'),
                   selected: provider.selectedArea == null,
@@ -1252,9 +1347,13 @@ class _ContactPinMarker extends StatelessWidget {
   Widget build(BuildContext context) {
     final bgColor = isSelected
         ? AppColors.magentaRose
-        : isWithinRadius
-            ? AppColors.indigoPrimary
-            : AppColors.amberGold;
+        : contact.isConnection
+            ? AppColors.success
+            : contact.isDiscovered
+                ? AppColors.ceruleanAccent
+                : isWithinRadius
+                    ? AppColors.indigoPrimary
+                    : AppColors.amberGold;
 
     return Container(
       decoration: BoxDecoration(
@@ -1294,6 +1393,7 @@ class _SelectedContactMapCard extends StatelessWidget {
     required this.onDirections,
     required this.onOpenGoogleMaps,
     required this.onLocate,
+    this.onOpenProfileMedia,
     this.onShowQr,
     this.isSharedNotSaved = false,
     this.isSavingShared = false,
@@ -1309,6 +1409,7 @@ class _SelectedContactMapCard extends StatelessWidget {
   final VoidCallback onDirections;
   final VoidCallback onOpenGoogleMaps;
   final VoidCallback onLocate;
+  final VoidCallback? onOpenProfileMedia;
   final VoidCallback? onShowQr;
   final bool isSharedNotSaved;
   final bool isSavingShared;
@@ -1398,6 +1499,24 @@ class _SelectedContactMapCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (contact.isConnection)
+                  const _TagPill(
+                    icon: Icons.people_alt_rounded,
+                    label: 'Connected',
+                    color: AppColors.success,
+                  )
+                else if (contact.isDiscovered)
+                  const _TagPill(
+                    icon: Icons.travel_explore_rounded,
+                    label: 'Discovered',
+                    color: AppColors.ceruleanAccent,
+                  ),
+                if (contact.mediaCount > 0)
+                  _TagPill(
+                    icon: Icons.folder_outlined,
+                    label: '${contact.mediaCount} Media',
+                    color: AppColors.indigoPrimary,
+                  ),
                 if (contact.plotNo.isNotEmpty)
                   _TagPill(
                     icon: Icons.pin_drop_outlined,
@@ -1504,6 +1623,16 @@ class _SelectedContactMapCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
+                if (onOpenProfileMedia != null)
+                  FilledButton.icon(
+                    onPressed: onOpenProfileMedia,
+                    icon: const Icon(Icons.perm_media_outlined, size: 16),
+                    label: Text(
+                      contact.mediaCount > 0
+                          ? 'Profile & Media (${contact.mediaCount})'
+                          : 'Profile & Media',
+                    ),
+                  ),
                 FilledButton.icon(
                   onPressed: onCall,
                   icon: const Icon(Icons.call_outlined, size: 16),
@@ -1554,6 +1683,7 @@ class _MapListContactTile extends StatelessWidget {
     required this.onCall,
     required this.onDirections,
     required this.onOpenGoogleMaps,
+    this.onOpenProfileMedia,
   });
 
   final MapContact contact;
@@ -1565,6 +1695,7 @@ class _MapListContactTile extends StatelessWidget {
   final VoidCallback onCall;
   final VoidCallback onDirections;
   final VoidCallback onOpenGoogleMaps;
+  final VoidCallback? onOpenProfileMedia;
 
   @override
   Widget build(BuildContext context) {
@@ -1634,6 +1765,24 @@ class _MapListContactTile extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (contact.isConnection)
+                  const _TagPill(
+                    icon: Icons.people_alt_rounded,
+                    label: 'Connected',
+                    color: AppColors.success,
+                  )
+                else if (contact.isDiscovered)
+                  const _TagPill(
+                    icon: Icons.travel_explore_rounded,
+                    label: 'Discovered',
+                    color: AppColors.ceruleanAccent,
+                  ),
+                if (contact.mediaCount > 0)
+                  _TagPill(
+                    icon: Icons.folder_outlined,
+                    label: '${contact.mediaCount} Media',
+                    color: AppColors.indigoPrimary,
+                  ),
                 if (contact.plotNo.isNotEmpty)
                   _TagPill(
                     icon: Icons.pin_drop_outlined,
@@ -1696,6 +1845,16 @@ class _MapListContactTile extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
+                if (onOpenProfileMedia != null)
+                  FilledButton.icon(
+                    onPressed: onOpenProfileMedia,
+                    icon: const Icon(Icons.perm_media_outlined, size: 15),
+                    label: Text(
+                      contact.mediaCount > 0
+                          ? 'Profile & Media (${contact.mediaCount})'
+                          : 'Profile & Media',
+                    ),
+                  ),
                 OutlinedButton.icon(
                   onPressed: onCall,
                   icon: const Icon(Icons.call_outlined, size: 15),

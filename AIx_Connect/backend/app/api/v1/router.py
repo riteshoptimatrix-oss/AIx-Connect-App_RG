@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
+from app.api.v1.company_media import router as company_media_router
 from app.api.v1.connections import router as connections_router
 from app.api.v1.contacts import router as contacts_router
 from app.api.v1.dashboard import router as dashboard_router
@@ -20,6 +21,7 @@ api_router.include_router(connections_router)
 api_router.include_router(notifications_router)
 api_router.include_router(chat_router)
 api_router.include_router(profile_router)
+api_router.include_router(company_media_router)
 api_router.include_router(network_router)
 api_router.include_router(dashboard_router)
 api_router.include_router(map_leads_router)

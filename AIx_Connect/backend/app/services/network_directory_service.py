@@ -1,3 +1,5 @@
+from collections import defaultdict
+from datetime import datetime, timezone
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -7,11 +9,12 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel, Field
 
 from app.models.business_categories import DEFAULT_BUSINESS_CATEGORIES
+from app.models.company_media import VISIBILITY_NETWORK
 from app.models.connection import serialize_id
 from app.models.contact import serialize_contact_document
 from app.models.user import USER_TYPE_BUSINESS_OWNER, serialize_user_document
 from app.schemas.auth import UserResponse
-from app.services.location_service import extract_plot_and_area
+from app.services.location_service import extract_coords_from_text, extract_plot_and_area
 
 _STOPWORDS = {
     "i",
@@ -122,6 +125,12 @@ class AskNetworkResultItem(BaseModel):
     group_label: str = ""
     match_reasons: List[str] = Field(default_factory=list)
     score: int = 0
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    has_coordinates: bool = False
+    area: str = ""
+    plot_no: str = ""
+    media_count: int = 0
     # Compatibility fields for existing dashboard NetworkSearchResult
     name: str = ""
     category: str = ""
@@ -415,6 +424,17 @@ class NetworkDirectoryService:
                 continue
 
         if connected_oids:
+            shared_media_counts: Dict[str, int] = defaultdict(int)
+            async for mdoc in self.db["company_media"].find(
+                {
+                    "owner_user_id": {"$in": list(conn_id_by_other.keys())},
+                    "contact_id": None,
+                    "visibility": VISIBILITY_NETWORK,
+                },
+                {"owner_user_id": 1},
+            ):
+                shared_media_counts[str(mdoc["owner_user_id"])] += 1
+
             cursor = self.users.find(
                 {
                     "_id": {"$in": connected_oids},
@@ -430,11 +450,24 @@ class NetworkDirectoryService:
                 contact_name = str(bp.get("full_name") or s["full_name"]).strip()
                 business_name = str(bp.get("business_name") or s.get("company") or "").strip()
                 address = str(bp.get("business_address") or "").strip()
-                area, plot_no = extract_plot_and_area(address=address)
+                area, plot_no = extract_plot_and_area(
+                    address=address,
+                    existing_area=str(bp.get("area") or ""),
+                    existing_plot_no=str(bp.get("plot_no") or ""),
+                )
                 loc_display = " • ".join([p for p in [plot_no, area] if p]) or address
                 email_val = str(bp.get("email_address") or s.get("email") or "").strip().lower()
                 if email_val:
                     seen_emails.add(email_val)
+
+                maps_link = str(bp.get("google_maps_link") or "").strip()
+                lat_val = bp.get("latitude")
+                lng_val = bp.get("longitude")
+                if (lat_val is None or lng_val is None) and maps_link:
+                    c_pair = extract_coords_from_text(maps_link)
+                    if c_pair is not None:
+                        lat_val, lng_val = c_pair
+                has_coords = isinstance(lat_val, (int, float)) and isinstance(lng_val, (int, float))
 
                 profession = str(s.get("headline") or "").strip() or " • ".join(cats[:2])
                 candidates.append(
@@ -453,15 +486,30 @@ class NetworkDirectoryService:
                         location=loc_display,
                         website=str(bp.get("website") or "").strip(),
                         email=email_val,
-                        google_maps_link=str(bp.get("google_maps_link") or "").strip(),
+                        google_maps_link=maps_link,
                         username=str(s.get("username") or ""),
                         group_label="Connected Network",
+                        latitude=float(lat_val) if has_coords else None,
+                        longitude=float(lng_val) if has_coords else None,
+                        has_coordinates=has_coords,
+                        area=area,
+                        plot_no=plot_no,
+                        media_count=shared_media_counts.get(s["id"], 0),
                         name=contact_name,
                         category=cats[0] if cats else "",
                     )
                 )
 
         # 2. User's own saved/scanned/imported contacts (scoped strictly by user_id)
+        contact_media_counts: Dict[str, int] = defaultdict(int)
+        async for mdoc in self.db["company_media"].find(
+            {"owner_user_id": current_user.id, "contact_id": {"$ne": None}},
+            {"contact_id": 1},
+        ):
+            cid_str = str(mdoc.get("contact_id") or "").strip()
+            if cid_str:
+                contact_media_counts[cid_str] += 1
+
         async for cdoc in self.contacts.find({"user_id": current_user.id}):
             c = serialize_contact_document(cdoc)
             c_email = str(c.get("email") or "").strip().lower()
@@ -483,6 +531,9 @@ class NetworkDirectoryService:
                 c.get("other_info", ""),
             )
             group_parts = [p for p in [area, plot_no, "Saved Contacts"] if p]
+            raw_lat = c.get("latitude")
+            raw_lng = c.get("longitude")
+            has_c = isinstance(raw_lat, (int, float)) and isinstance(raw_lng, (int, float))
 
             candidates.append(
                 AskNetworkResultItem(
@@ -500,6 +551,12 @@ class NetworkDirectoryService:
                     email=c_email,
                     google_maps_link=str(c.get("map_url") or "").strip(),
                     group_label=" • ".join(group_parts),
+                    latitude=float(raw_lat) if has_c else None,
+                    longitude=float(raw_lng) if has_c else None,
+                    has_coordinates=has_c,
+                    area=area,
+                    plot_no=plot_no,
+                    media_count=contact_media_counts.get(c["id"], 0),
                     name=str(c.get("full_name") or "").strip(),
                     category=inferred_cats[0] if inferred_cats else str(c.get("designation") or ""),
                 )
@@ -526,6 +583,21 @@ class NetworkDirectoryService:
             )
         )
         sliced = ranked[:limit]
+        now = datetime.now(timezone.utc)
+        for item in sliced:
+            target_id = item.user_id if item.user_id else item.id
+            await self.db["network_discoveries"].update_one(
+                {"user_id": current_user.id, "target_id": target_id},
+                {
+                    "$set": {
+                        "target_type": item.source_type,
+                        "last_query": cleaned_query,
+                        "discovered_at": now,
+                    }
+                },
+                upsert=True,
+            )
+
         return AskNetworkResponse(
             query=cleaned_query,
             interpreted_location=location_hint,

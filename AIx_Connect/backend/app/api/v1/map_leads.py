@@ -12,11 +12,15 @@ from pymongo import DESCENDING
 
 from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
+from app.models.company_media import VISIBILITY_NETWORK
+from app.models.connection import serialize_id
 from app.models.contact import serialize_contact_document
+from app.models.user import USER_TYPE_BUSINESS_OWNER, serialize_user_document
 from app.schemas.auth import UserResponse
 from app.schemas.scan_card import ScannedContactResponse
 from app.services.location_migration import enrich_contacts_locations, enrich_single_contact
 from app.services.location_service import (
+    extract_coords_from_text,
     extract_plot_and_area,
     geocode_with_nominatim,
     geocode_with_nominatim_detailed,
@@ -45,6 +49,13 @@ class AreaLeadSnapshotListResponse(BaseModel):
 class MapContactItem(ScannedContactResponse):
     distance_km: Optional[float] = None
     has_coordinates: bool = False
+    source_type: str = "contact"  # "contact" or "connection"
+    owner_user_id: Optional[str] = None
+    connection_id: Optional[str] = None
+    username: str = ""
+    business_categories: List[str] = Field(default_factory=list)
+    media_count: int = 0
+    is_discovered: bool = False
 
 
 class MapContactsResponse(BaseModel):
@@ -77,6 +88,8 @@ def _doc_to_map_contact(
     *,
     user_lat: Optional[float] = None,
     user_lng: Optional[float] = None,
+    media_count: int = 0,
+    is_discovered: bool = False,
 ) -> MapContactItem:
     serialized = serialize_contact_document(doc)
     if not serialized["area"] or not serialized["plot_no"]:
@@ -99,6 +112,10 @@ def _doc_to_map_contact(
         **serialized,
         distance_km=dist,
         has_coordinates=has_coords,
+        source_type="contact",
+        owner_user_id=serialized["user_id"],
+        media_count=media_count,
+        is_discovered=is_discovered,
     )
 
 
@@ -237,13 +254,175 @@ async def get_map_contacts(
             updates["updated_at"] = datetime.now(timezone.utc)
             await db["contacts"].update_one({"_id": doc["_id"]}, {"$set": updates})
 
+    discovered_ids: set[str] = set()
+    async for ddoc in db["network_discoveries"].find({"user_id": current_user.id}):
+        tid = str(ddoc.get("target_id") or "").strip()
+        if tid:
+            discovered_ids.add(tid)
+
+    contact_media_counts: Dict[str, int] = defaultdict(int)
+    async for mdoc in db["company_media"].find(
+        {"owner_user_id": current_user.id, "contact_id": {"$ne": None}},
+        {"contact_id": 1},
+    ):
+        cid = str(mdoc.get("contact_id") or "").strip()
+        if cid:
+            contact_media_counts[cid] += 1
+
     for doc in docs:
-        item = _doc_to_map_contact(doc, user_lat=user_lat, user_lng=user_lng)
+        cid = serialize_id(doc["_id"])
+        item = _doc_to_map_contact(
+            doc,
+            user_lat=user_lat,
+            user_lng=user_lng,
+            media_count=contact_media_counts.get(cid, 0),
+            is_discovered=cid in discovered_ids,
+        )
         all_items.append(item)
         if item.area:
             areas_set.add(item.area)
         if item.plot_no:
             plots_set.add(item.plot_no)
+
+    # Also include accepted mutual connections directly on the Map with company details & media counts
+    conn_map: Dict[str, Tuple[str, datetime]] = {}
+    async for cdoc in db["connections"].find(
+        {"$or": [{"user_one_id": current_user.id}, {"user_two_id": current_user.id}]}
+    ):
+        other_id = (
+            cdoc["user_two_id"]
+            if cdoc["user_one_id"] == current_user.id
+            else cdoc["user_one_id"]
+        )
+        conn_map[str(other_id)] = (serialize_id(cdoc["_id"]), cdoc["created_at"])
+
+    conn_oids: List[ObjectId] = []
+    for uid_str in conn_map:
+        try:
+            conn_oids.append(ObjectId(uid_str))
+        except InvalidId:
+            pass
+
+    if conn_oids:
+        shared_media_counts: Dict[str, int] = defaultdict(int)
+        async for mdoc in db["company_media"].find(
+            {
+                "owner_user_id": {"$in": list(conn_map.keys())},
+                "contact_id": None,
+                "visibility": VISIBILITY_NETWORK,
+            },
+            {"owner_user_id": 1},
+        ):
+            shared_media_counts[str(mdoc["owner_user_id"])] += 1
+
+        async for udoc in db["users"].find({"_id": {"$in": conn_oids}, "is_active": True}):
+            su = serialize_user_document(udoc)
+            uid = su["id"]
+            bp = su.get("business_profile") or {}
+            cats = list(bp.get("business_categories") or [])
+            address = str(bp.get("business_address") or "").strip()
+            area_val, plot_val = extract_plot_and_area(
+                address=address,
+                existing_area=str(bp.get("area") or ""),
+                existing_plot_no=str(bp.get("plot_no") or ""),
+            )
+            map_url = str(bp.get("google_maps_link") or "").strip()
+            lat_val = bp.get("latitude")
+            lng_val = bp.get("longitude")
+            if (lat_val is None or lng_val is None) and map_url:
+                extracted_coords = extract_coords_from_text(map_url)
+                if extracted_coords is not None:
+                    lat_val, lng_val = extracted_coords
+                    if su.get("business_profile_completed"):
+                        await db["users"].update_one(
+                            {"_id": udoc["_id"]},
+                            {
+                                "$set": {
+                                    "business_profile.latitude": lat_val,
+                                    "business_profile.longitude": lng_val,
+                                    "business_profile.area": area_val,
+                                    "business_profile.plot_no": plot_val,
+                                }
+                            },
+                        )
+
+            if (lat_val is None or lng_val is None) and (address or area_val):
+                try:
+                    geo = await geocode_with_nominatim_detailed(
+                        address=address,
+                        area=area_val,
+                        company=str(bp.get("business_name") or su.get("company") or ""),
+                    )
+                    if geo is not None:
+                        lat_val, lng_val = geo[0], geo[1]
+                        if su.get("business_profile_completed"):
+                            await db["users"].update_one(
+                                {"_id": udoc["_id"]},
+                                {
+                                    "$set": {
+                                        "business_profile.latitude": lat_val,
+                                        "business_profile.longitude": lng_val,
+                                        "business_profile.area": area_val,
+                                        "business_profile.plot_no": plot_val,
+                                    }
+                                },
+                            )
+                except Exception:
+                    pass
+
+            has_c = isinstance(lat_val, (int, float)) and isinstance(lng_val, (int, float))
+            dist_val: Optional[float] = None
+            if has_c and user_lat is not None and user_lng is not None:
+                dist_val = round(
+                    _haversine_km(user_lat, user_lng, float(lat_val), float(lng_val)),
+                    2,
+                )
+
+            phones: List[str] = []
+            primary_m = str(bp.get("mobile_number") or "").strip()
+            if primary_m:
+                phones.append(primary_m)
+            for extra_m in bp.get("additional_mobile_numbers") or []:
+                if str(extra_m).strip() and str(extra_m).strip() not in phones:
+                    phones.append(str(extra_m).strip())
+
+            conn_id, connected_at = conn_map[uid]
+            conn_item = MapContactItem(
+                id=f"conn-{uid}",
+                user_id=uid,
+                full_name=str(bp.get("full_name") or su["full_name"]).strip(),
+                company=str(bp.get("business_name") or su.get("company") or "").strip(),
+                designation=" • ".join(cats) if cats else str(su.get("headline") or "").strip(),
+                phone_numbers=phones,
+                email=str(bp.get("email_address") or su.get("email") or "").strip(),
+                website=str(bp.get("website") or "").strip(),
+                address=address,
+                other_info="Connected Business" if su.get("business_profile_completed") else "Connected User",
+                area=area_val,
+                plot_no=plot_val,
+                latitude=float(lat_val) if has_c else None,
+                longitude=float(lng_val) if has_c else None,
+                map_url=map_url,
+                location_precision="exact" if (has_c and map_url) else ("street" if has_c else ""),
+                location_source="business_profile" if has_c else "",
+                is_scanned_card=False,
+                created_at=connected_at,
+                updated_at=su["updated_at"],
+                distance_km=dist_val,
+                has_coordinates=has_c,
+                source_type="connection",
+                owner_user_id=uid,
+                connection_id=conn_id,
+                username=str(su.get("username") or ""),
+                business_categories=cats,
+                media_count=shared_media_counts.get(uid, 0),
+                is_discovered=uid in discovered_ids,
+            )
+            all_items.append(conn_item)
+            if conn_item.area:
+                areas_set.add(conn_item.area)
+            if conn_item.plot_no:
+                plots_set.add(conn_item.plot_no)
 
     area_filter = (area or "").strip().lower()
     plot_filter = (plot_no or "").strip().lower()

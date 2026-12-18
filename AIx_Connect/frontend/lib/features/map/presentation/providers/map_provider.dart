@@ -44,11 +44,13 @@ class MapProvider extends ChangeNotifier {
   String? _selectedPlot;
   String _searchQuery = '';
   bool _filterWithinRadius = false;
+  bool _filterNetworkOnly = false;
 
   MapViewMode _viewMode = MapViewMode.map;
   ListGroupingMode _listGroupingMode = ListGroupingMode.areaWise;
   MapContact? _selectedContact;
   MapContact? _sharedLeadContact;
+  List<MapContact> _askOverlayContacts = const [];
   bool _isResolvingSharedLead = false;
   bool _isSavingSharedLead = false;
 
@@ -74,6 +76,11 @@ class MapProvider extends ChangeNotifier {
   String? get selectedPlot => _selectedPlot;
   String get searchQuery => _searchQuery;
   bool get filterWithinRadius => _filterWithinRadius;
+  bool get filterNetworkOnly => _filterNetworkOnly;
+  bool get hasAskOverlay => _askOverlayContacts.isNotEmpty;
+  int get askOverlayCount => _askOverlayContacts.length;
+  int get networkHighlightCount =>
+      _allContacts.where((c) => c.isNetworkHighlight).length;
 
   MapViewMode get viewMode => _viewMode;
   ListGroupingMode get listGroupingMode => _listGroupingMode;
@@ -116,11 +123,17 @@ class MapProvider extends ChangeNotifier {
   }
 
   List<MapContact> get filteredContacts {
+    if (_askOverlayContacts.isNotEmpty) {
+      return _askOverlayContacts;
+    }
     final areaLower = _selectedArea?.trim().toLowerCase() ?? '';
     final plotLower = _selectedPlot?.trim().toLowerCase() ?? '';
     final qLower = _searchQuery.trim().toLowerCase();
 
     final result = _allContacts.where((c) {
+      if (_filterNetworkOnly && !c.isNetworkHighlight) {
+        return false;
+      }
       if (areaLower.isNotEmpty &&
           !c.area.toLowerCase().contains(areaLower) &&
           !c.address.toLowerCase().contains(areaLower)) {
@@ -136,6 +149,7 @@ class MapProvider extends ChangeNotifier {
           c.fullName,
           c.company,
           c.designation,
+          c.businessCategories.join(' '),
           c.address,
           c.area,
           c.plotNo,
@@ -552,6 +566,42 @@ class MapProvider extends ChangeNotifier {
     _selectedPlot = null;
     _searchQuery = '';
     _filterWithinRadius = false;
+    _filterNetworkOnly = false;
+    _askOverlayContacts = const [];
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void setFilterNetworkOnly(bool value) {
+    _filterNetworkOnly = value;
+    _askOverlayContacts = const [];
+    _selectedContact = null;
+    notifyListeners();
+  }
+
+  void showAskResultsOnMap(
+    List<AskNetworkDirectoryItem> items, {
+    AskNetworkDirectoryItem? focusItem,
+  }) {
+    final mapped = items.map((e) => e.toMapContact()).toList();
+    _askOverlayContacts = mapped;
+    _hasAskedNetwork = false;
+    _viewMode = MapViewMode.map;
+    if (focusItem != null) {
+      final focusContact = focusItem.toMapContact();
+      final idx = mapped.indexWhere((c) => c.id == focusContact.id);
+      _selectedContact = idx >= 0 ? mapped[idx] : focusContact;
+    } else if (mapped.isNotEmpty) {
+      final firstWithPin = mapped.where((c) => c.hasCoordinates).toList();
+      _selectedContact =
+          firstWithPin.isNotEmpty ? firstWithPin.first : mapped.first;
+    }
+    notifyListeners();
+  }
+
+  void clearAskOverlay() {
+    if (_askOverlayContacts.isEmpty) return;
+    _askOverlayContacts = const [];
     _selectedContact = null;
     notifyListeners();
   }
@@ -571,6 +621,8 @@ class MapProvider extends ChangeNotifier {
 
     try {
       _askNetworkResponse = await repository.askMyNetwork(query: cleaned);
+      // Reload map contacts in background so discovered entries persist on Map too
+      loadMapContacts(force: true);
     } on ApiException catch (e) {
       if (e.isUnauthorized) _sessionExpired = true;
       _askNetworkError = e.message;

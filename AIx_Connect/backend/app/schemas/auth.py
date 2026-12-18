@@ -63,6 +63,10 @@ class BusinessProfileData(BaseModel):
     email_address: str = ""
     google_maps_link: str
     business_categories: List[str] = Field(default_factory=list)
+    area: str = ""
+    plot_no: str = ""
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     updated_at: Optional[datetime] = None
 
 

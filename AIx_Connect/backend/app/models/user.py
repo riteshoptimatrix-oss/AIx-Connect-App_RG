@@ -79,6 +79,8 @@ def serialize_business_profile(raw: Any) -> Optional[Dict[str, Any]]:
         if isinstance(raw_extra, list)
         else []
     )
+    raw_lat = raw.get("latitude")
+    raw_lng = raw.get("longitude")
     return {
         "full_name": str(raw.get("full_name") or "").strip(),
         "business_name": str(raw.get("business_name") or "").strip(),
@@ -89,6 +91,10 @@ def serialize_business_profile(raw: Any) -> Optional[Dict[str, Any]]:
         "email_address": str(raw.get("email_address") or "").strip().lower(),
         "google_maps_link": str(raw.get("google_maps_link") or "").strip(),
         "business_categories": categories,
+        "area": str(raw.get("area") or "").strip(),
+        "plot_no": str(raw.get("plot_no") or "").strip(),
+        "latitude": float(raw_lat) if isinstance(raw_lat, (int, float)) else None,
+        "longitude": float(raw_lng) if isinstance(raw_lng, (int, float)) else None,
         "updated_at": raw.get("updated_at"),
     }
 

@@ -154,6 +154,23 @@ class MongoDBManager:
             name="uq_notifications_recipient_dedupe",
         )
 
+        company_media = self.db["company_media"]
+        await company_media.create_index(
+            [("owner_user_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_company_media_owner_created",
+        )
+        await company_media.create_index(
+            [("owner_user_id", ASCENDING), ("contact_id", ASCENDING)],
+            name="idx_company_media_owner_contact",
+        )
+
+        network_discoveries = self.db["network_discoveries"]
+        await network_discoveries.create_index(
+            [("user_id", ASCENDING), ("target_id", ASCENDING)],
+            unique=True,
+            name="uq_network_discoveries_user_target",
+        )
+
     async def _backfill_user_usernames(self) -> None:
         if self.db is None:
             return

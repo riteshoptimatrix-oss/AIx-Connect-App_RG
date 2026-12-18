@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../media/data/models/company_media_models.dart';
+import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../../data/models/map_models.dart';
 import '../providers/map_provider.dart';
 
@@ -185,11 +187,15 @@ class AskMyNetworkResultsView extends StatelessWidget {
     super.key,
     required this.provider,
     required this.onBackToMap,
+    this.onShowAllOnMap,
+    this.onShowItemOnMap,
     this.onMessageConnection,
   });
 
   final MapProvider provider;
   final VoidCallback onBackToMap;
+  final VoidCallback? onShowAllOnMap;
+  final ValueChanged<AskNetworkDirectoryItem>? onShowItemOnMap;
   final ValueChanged<AskNetworkDirectoryItem>? onMessageConnection;
 
   Future<void> _callPhone(BuildContext context, String phone) async {
@@ -223,171 +229,34 @@ class AskMyNetworkResultsView extends StatelessWidget {
   }
 
   void _showProfileSheet(BuildContext context, AskNetworkDirectoryItem item) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.surfaceWhite,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    showCompanyProfileMediaSheet(
+      context,
+      ownerUserId: item.isConnection ? item.userId : null,
+      contactId: item.isConnection ? null : item.id,
+      allowUploadToContact: !item.isConnection,
+      initialProfile: CompanyProfileSummaryModel(
+        ownerUserId: item.userId ?? '',
+        contactId: item.isConnection ? null : item.id,
+        sourceType: item.sourceType,
+        contactName: item.contactName,
+        businessName: item.businessName,
+        username: item.username,
+        headline: item.profession,
+        businessCategories: item.businessCategories,
+        mobileNumber: item.mobileNumber,
+        additionalMobileNumbers: item.additionalMobileNumbers,
+        businessAddress: item.displayAddress,
+        area: item.area,
+        plotNo: item.plotNo,
+        website: item.website,
+        email: item.email,
+        googleMapsLink: item.googleMapsLink,
       ),
-      builder: (sheetCtx) {
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.borderLight,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  item.contactName,
-                  style: const TextStyle(
-                    fontSize: 18.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                if (item.businessName.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    item.businessName,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.indigoPrimary,
-                    ),
-                  ),
-                ],
-                if (item.username.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '@${item.username}',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-                if (item.businessCategories.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: item.businessCategories
-                        .map(
-                          (cat) => Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.indigoPrimary
-                                  .withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              cat,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.indigoPrimary,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-                const Divider(height: 22, color: AppColors.borderLight),
-                if (item.mobileNumber.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.phone_outlined,
-                    label: 'Mobile Number',
-                    value: item.mobileNumber,
-                  ),
-                if (item.additionalMobileNumbers.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.call_outlined,
-                    label: 'Additional Numbers',
-                    value: item.additionalMobileNumbers.join(', '),
-                  ),
-                if (item.displayAddress.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.location_on_outlined,
-                    label: 'Business Address / Location',
-                    value: item.displayAddress,
-                  ),
-                if (item.email.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.mail_outline_rounded,
-                    label: 'Email',
-                    value: item.email,
-                  ),
-                if (item.website.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.language_rounded,
-                    label: 'Website',
-                    value: item.website,
-                  ),
-                if (item.googleMapsLink.isNotEmpty)
-                  _SheetDetailRow(
-                    icon: Icons.map_outlined,
-                    label: 'Google Maps Link',
-                    value: item.googleMapsLink,
-                  ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (item.mobileNumber.isNotEmpty)
-                      FilledButton.icon(
-                        onPressed: () => _callPhone(context, item.mobileNumber),
-                        icon: const Icon(Icons.call_outlined, size: 16),
-                        label: const Text('Call'),
-                      ),
-                    if (item.website.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () => _openExternalUrl(context, item.website),
-                        icon: const Icon(Icons.language_rounded, size: 16),
-                        label: const Text('Visit Website'),
-                      ),
-                    if (item.googleMapsLink.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () =>
-                            _openExternalUrl(context, item.googleMapsLink),
-                        icon: const Icon(Icons.map_outlined, size: 16),
-                        label: const Text('View Location on Google Maps'),
-                      ),
-                    if (item.isConnection &&
-                        item.userId != null &&
-                        onMessageConnection != null)
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(sheetCtx).pop();
-                          onMessageConnection!(item);
-                        },
-                        icon: const Icon(Icons.chat_outlined, size: 16),
-                        label: const Text('Message'),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      onMessageTap: item.isConnection &&
+              item.userId != null &&
+              onMessageConnection != null
+          ? () => onMessageConnection!(item)
+          : null,
     );
   }
 
@@ -418,6 +287,15 @@ class AskMyNetworkResultsView extends StatelessWidget {
                   ),
                 ),
               ),
+              if (results.isNotEmpty && onShowAllOnMap != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: onShowAllOnMap,
+                  icon: const Icon(Icons.place_outlined, size: 16),
+                  label: const Text('Show on Map'),
+                ),
               TextButton.icon(
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
@@ -510,6 +388,9 @@ class AskMyNetworkResultsView extends StatelessWidget {
                               item: item,
                               onViewProfile: () =>
                                   _showProfileSheet(context, item),
+                              onPinToMap: onShowItemOnMap != null
+                                  ? () => onShowItemOnMap!(item)
+                                  : null,
                               onCall: item.mobileNumber.isNotEmpty
                                   ? () =>
                                       _callPhone(context, item.mobileNumber)
@@ -537,6 +418,7 @@ class _AskNetworkResultCard extends StatelessWidget {
   const _AskNetworkResultCard({
     required this.item,
     required this.onViewProfile,
+    this.onPinToMap,
     this.onCall,
     this.onVisitWebsite,
     this.onViewMap,
@@ -544,6 +426,7 @@ class _AskNetworkResultCard extends StatelessWidget {
 
   final AskNetworkDirectoryItem item;
   final VoidCallback onViewProfile;
+  final VoidCallback? onPinToMap;
   final VoidCallback? onCall;
   final VoidCallback? onVisitWebsite;
   final VoidCallback? onViewMap;
@@ -670,8 +553,18 @@ class _AskNetworkResultCard extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: onViewProfile,
                   icon: const Icon(Icons.person_outline_rounded, size: 16),
-                  label: const Text('View Profile'),
+                  label: Text(
+                    item.mediaCount > 0
+                        ? 'View Profile & Media (${item.mediaCount})'
+                        : 'View Profile',
+                  ),
                 ),
+                if (onPinToMap != null)
+                  OutlinedButton.icon(
+                    onPressed: onPinToMap,
+                    icon: const Icon(Icons.place_outlined, size: 16),
+                    label: const Text('Pin on Map'),
+                  ),
                 if (onCall != null)
                   OutlinedButton.icon(
                     onPressed: onCall,
@@ -736,52 +629,4 @@ class _CardInfoLine extends StatelessWidget {
   }
 }
 
-class _SheetDetailRow extends StatelessWidget {
-  const _SheetDetailRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
 
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: AppColors.textSecondary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textMuted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

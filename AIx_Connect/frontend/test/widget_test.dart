@@ -3,6 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/features/media/data/models/company_media_models.dart';
+import 'package:frontend/features/media/data/repositories/company_media_repository.dart';
+import 'package:frontend/features/media/presentation/providers/company_media_provider.dart';
+import 'package:frontend/features/media/presentation/widgets/company_media_widgets.dart';
 import 'package:frontend/app.dart';
 import 'package:frontend/core/network/api_client.dart';
 import 'package:frontend/core/storage/secure_storage_service.dart';
@@ -1726,4 +1730,437 @@ void main() {
     expect(connProvider.unreadNotificationCount, 0);
     expect(find.text('All caught up'), findsOneWidget);
   });
+
+  testWidgets(
+      'CompanyMediaManagerCard uploads, filters, edits, and deletes company media',
+      (WidgetTester tester) async {
+    final storage = _InMemorySecureStorage();
+    final mediaRepo = _TestCompanyMediaRepository(storage);
+    final mediaProvider = CompanyMediaProvider(repository: mediaRepo);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<CompanyMediaProvider>.value(
+        value: mediaProvider,
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: CompanyMediaManagerCard(
+                filePickerOverride: () async => (
+                  filename: 'company_brochure.pdf',
+                  bytes: Uint8List.fromList([37, 80, 68, 70, 45, 49, 46, 52]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Company Documents & Media'), findsOneWidget);
+    expect(find.text('0 files uploaded'), findsOneWidget);
+
+    // Upload a brochure PDF
+    await tester.tap(find.text('Upload'));
+    await tester.pumpAndSettle();
+    expect(find.text('Upload Company Document or Media'), findsOneWidget);
+
+    await tester.tap(find.text('Choose File (PDF, Doc, Image, Video)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Selected: company_brochure.pdf'), findsOneWidget);
+
+    await tester.tap(find.text('Upload & Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 file uploaded'), findsOneWidget);
+    expect(find.text('company_brochure.pdf'), findsOneWidget);
+
+    // Filter by Images (none) vs Documents (shows uploaded PDF)
+    await tester.tap(find.text('Images'));
+    await tester.pumpAndSettle();
+    expect(find.text('company_brochure.pdf'), findsNothing);
+
+    await tester.tap(find.text('Documents'));
+    await tester.pumpAndSettle();
+    expect(find.text('company_brochure.pdf'), findsOneWidget);
+
+    // Edit title & save
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Title'),
+      'Brochure 2026',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Brochure 2026'), findsOneWidget);
+
+    // Delete item with confirmation
+    await tester.tap(find.byTooltip('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 files uploaded'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Map Ask My Network shows discovered connections and opens Company Profile & Media explorer',
+      (WidgetTester tester) async {
+    final storage = _InMemorySecureStorage();
+    final bizUser = UserModel(
+      id: 'user-owner',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@optimatrix.in',
+      username: 'riteshg',
+      userType: 'business_owner',
+      businessProfileCompleted: true,
+      businessProfile: BusinessProfileModel(
+        fullName: 'Ritesh Gajjar',
+        businessName: 'Optimatrix Solutions',
+        mobileNumber: '9898000011',
+        businessAddress: 'Prahlad Nagar, Ahmedabad',
+        googleMapsLink: 'https://maps.google.com/?q=23.0128,72.5118',
+        businessCategories: const ['IT & Software'],
+      ),
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authProvider = AuthProvider(
+      authRepository: _TestAuthRepository(storage, restoredUser: bizUser),
+    );
+    await authProvider.initializeSession();
+
+    final mediaRepo = _TestCompanyMediaRepository(
+      storage,
+      seededExplorerItems: {
+        'user-meera': PersonCompanyMediaExplorerResult(
+          profile: const CompanyProfileSummaryModel(
+            ownerUserId: 'user-meera',
+            sourceType: 'connection',
+            contactName: 'Meera Kapoor',
+            businessName: 'Kapoor Interior Studio',
+            username: 'meerak',
+            businessCategories: ['Interior Design', 'Architecture'],
+            mobileNumber: '9820011223',
+            businessAddress: 'Plot 7, Prahlad Nagar, Ahmedabad',
+            website: 'https://kapoorinteriors.in',
+            googleMapsLink: 'https://maps.google.com/?q=23.025,72.573',
+          ),
+          items: [
+            CompanyMediaItemModel(
+              id: 'm-doc-1',
+              ownerUserId: 'user-meera',
+              title: 'Company Portfolio PDF',
+              description: 'Latest residential projects',
+              mediaType: 'document',
+              filename: 'portfolio.pdf',
+              contentType: 'application/pdf',
+              fileSize: 204800,
+              visibility: 'network',
+              downloadPath: '/media/m-doc-1/file',
+              createdAt: DateTime.utc(2026, 12, 18),
+              updatedAt: DateTime.utc(2026, 12, 18),
+            ),
+            CompanyMediaItemModel(
+              id: 'm-img-1',
+              ownerUserId: 'user-meera',
+              title: 'Showroom Marble Photo',
+              description: 'Flagship experience center',
+              mediaType: 'image',
+              filename: 'showroom.jpg',
+              contentType: 'image/jpeg',
+              fileSize: 102400,
+              visibility: 'network',
+              downloadPath: '/media/m-img-1/file',
+              createdAt: DateTime.utc(2026, 12, 18),
+              updatedAt: DateTime.utc(2026, 12, 18),
+            ),
+          ],
+          totalCount: 2,
+          countsByType: const {
+            'document': 1,
+            'image': 1,
+            'video': 0,
+            'other': 0,
+          },
+        ),
+      },
+    );
+    final mediaProvider = CompanyMediaProvider(repository: mediaRepo);
+    final mapProvider = MapProvider(
+      repository: _NetworkMediaTestMapRepository(storage),
+      locationFetcher: () async => const UserLocationOutcome(
+        status: UserLocationStatus.granted,
+        position: LatLng(23.0225, 72.5714),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<MapProvider>.value(value: mapProvider),
+          ChangeNotifierProvider<CompanyMediaProvider>.value(
+            value: mediaProvider,
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: MapPage(tileProvider: _SilentTestTileProvider()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Ask My Network search returns Meera Kapoor with 2 media files
+    await tester.enterText(
+      find.widgetWithText(
+        TextField,
+        'Search by business, profession, requirement, location, or group...',
+      ),
+      'interior designer in Ahmedabad',
+    );
+    await tester.tap(find.text('Search').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Meera Kapoor'), findsOneWidget);
+    expect(find.text('View Profile & Media (2)'), findsOneWidget);
+
+    // Open Company Profile & Media Explorer sheet directly from Ask My Network result
+    await tester.tap(find.text('View Profile & Media (2)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Shared Documents & Media (2)'), findsOneWidget);
+    expect(find.text('Company Portfolio PDF'), findsOneWidget);
+    expect(find.text('Showroom Marble Photo'), findsOneWidget);
+
+    // Filter media inside explorer sheet to Documents only
+    await tester.tap(find.text('Docs (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Company Portfolio PDF'), findsOneWidget);
+    expect(find.text('Showroom Marble Photo'), findsNothing);
+
+    // Close bottom sheet (drag down / back) and Show on Map
+    Navigator.of(tester.element(find.text('Shared Documents & Media (2)'))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Show on Map'));
+    await tester.pumpAndSettle();
+
+    // Switch to List view on MapPage and verify discovered connection appears with media badge
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    expect(find.text('Meera Kapoor'), findsOneWidget);
+  });
+}
+
+class _TestCompanyMediaRepository extends CompanyMediaRepository {
+  _TestCompanyMediaRepository(
+    SecureStorageService storage, {
+    Map<String, PersonCompanyMediaExplorerResult>? seededExplorerItems,
+  })  : _seededExplorer = seededExplorerItems ?? const {},
+        super(apiClient: ApiClient(secureStorage: storage));
+
+  final List<CompanyMediaItemModel> _items = [];
+  final Map<String, PersonCompanyMediaExplorerResult> _seededExplorer;
+  int _seq = 1;
+
+  @override
+  Future<String?> getAccessToken() async => 'test-jwt-token';
+
+  @override
+  Future<CompanyMediaListResult> fetchMyMedia({
+    String? mediaType,
+    String? contactId,
+    bool includeContactAttachments = false,
+  }) async {
+    final docs = _items.where((m) => m.mediaType == 'document').length;
+    final imgs = _items.where((m) => m.mediaType == 'image').length;
+    final vids = _items.where((m) => m.mediaType == 'video').length;
+    final others = _items.where((m) => m.mediaType == 'other').length;
+    final filtered = (mediaType == null || mediaType == 'all')
+        ? List<CompanyMediaItemModel>.from(_items)
+        : _items.where((m) => m.mediaType == mediaType).toList();
+    return CompanyMediaListResult(
+      items: filtered,
+      totalCount: filtered.length,
+      countsByType: {
+        'document': docs,
+        'image': imgs,
+        'video': vids,
+        'other': others,
+      },
+    );
+  }
+
+  @override
+  Future<CompanyMediaItemModel> uploadMedia({
+    required Uint8List bytes,
+    required String filename,
+    String title = '',
+    String description = '',
+    String mediaType = '',
+    String visibility = 'network',
+    String? contactId,
+  }) async {
+    final lower = filename.toLowerCase();
+    final detected = mediaType.isNotEmpty
+        ? mediaType
+        : (lower.endsWith('.jpg') || lower.endsWith('.png'))
+            ? 'image'
+            : (lower.endsWith('.mp4') ? 'video' : 'document');
+    final now = DateTime.utc(2026, 12, 18);
+    final item = CompanyMediaItemModel(
+      id: 'media-${_seq++}',
+      ownerUserId: 'user-owner',
+      contactId: contactId,
+      title: title.isEmpty ? filename : title,
+      description: description,
+      mediaType: detected,
+      filename: filename,
+      contentType: 'application/octet-stream',
+      fileSize: bytes.length,
+      visibility: visibility,
+      downloadPath: '/media/media-${_seq - 1}/file',
+      createdAt: now,
+      updatedAt: now,
+    );
+    _items.insert(0, item);
+    return item;
+  }
+
+  @override
+  Future<CompanyMediaItemModel> updateMedia(
+    String mediaId, {
+    String? title,
+    String? description,
+    String? mediaType,
+    String? visibility,
+  }) async {
+    final idx = _items.indexWhere((m) => m.id == mediaId);
+    final cur = _items[idx];
+    final updated = CompanyMediaItemModel(
+      id: cur.id,
+      ownerUserId: cur.ownerUserId,
+      contactId: cur.contactId,
+      title: title ?? cur.title,
+      description: description ?? cur.description,
+      mediaType: mediaType ?? cur.mediaType,
+      filename: cur.filename,
+      contentType: cur.contentType,
+      fileSize: cur.fileSize,
+      visibility: visibility ?? cur.visibility,
+      downloadPath: cur.downloadPath,
+      createdAt: cur.createdAt,
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    _items[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteMedia(String mediaId) async {
+    _items.removeWhere((m) => m.id == mediaId);
+  }
+
+  @override
+  Future<PersonCompanyMediaExplorerResult> explorePersonMedia({
+    String? ownerUserId,
+    String? contactId,
+    String? mediaType,
+  }) async {
+    if (ownerUserId != null && _seededExplorer.containsKey(ownerUserId)) {
+      return _seededExplorer[ownerUserId]!;
+    }
+    return const PersonCompanyMediaExplorerResult(items: [], totalCount: 0);
+  }
+}
+
+class _NetworkMediaTestMapRepository extends _TestMapRepository {
+  _NetworkMediaTestMapRepository(super.storage);
+
+  bool _discovered = false;
+
+  @override
+  Future<MapContactsResult> fetchMapContacts({
+    String? area,
+    String? plotNo,
+    String? query,
+    double? userLat,
+    double? userLng,
+    double? radiusKm,
+  }) async {
+    return MapContactsResult.fromJson({
+      'items': [
+        {
+          'id': 'conn-meera',
+          'source_type': 'connection',
+          'owner_user_id': 'user-meera',
+          'full_name': 'Meera Kapoor',
+          'company': 'Kapoor Interior Studio',
+          'designation': 'Interior Design • Architecture',
+          'business_categories': ['Interior Design', 'Architecture'],
+          'phone_numbers': ['9820011223'],
+          'email': 'meera@kapoorinteriors.in',
+          'website': 'https://kapoorinteriors.in',
+          'address': 'Plot 7, Prahlad Nagar, Ahmedabad',
+          'area': 'Prahlad Nagar',
+          'plot_no': 'Plot 7',
+          'latitude': 23.025,
+          'longitude': 72.573,
+          'has_coordinates': true,
+          'map_url': 'https://maps.google.com/?q=23.025,72.573',
+          'distance_km': 0.3,
+          'media_count': 2,
+          'is_discovered': _discovered,
+        },
+      ],
+      'available_areas': ['Prahlad Nagar'],
+      'available_plots': ['Plot 7'],
+      'total_count': 1,
+      'geocoded_count': 1,
+      'network_count': 1,
+      'discovered_count': _discovered ? 1 : 0,
+      'radius_km': radiusKm ?? 7.0,
+    });
+  }
+
+  @override
+  Future<AskNetworkDirectoryResponse> askMyNetwork({
+    required String query,
+    String filterBy = 'all',
+  }) async {
+    _discovered = true;
+    return AskNetworkDirectoryResponse.fromJson({
+      'query': query,
+      'interpreted_location': 'Ahmedabad',
+      'interpreted_keywords': ['interior designer'],
+      'total_count': 1,
+      'items': [
+        {
+          'id': 'conn-meera',
+          'source_type': 'connection',
+          'user_id': 'user-meera',
+          'connection_id': 'conn-meera',
+          'contact_name': 'Meera Kapoor',
+          'business_name': 'Kapoor Interior Studio',
+          'business_categories': ['Interior Design', 'Architecture'],
+          'profession': 'Principal Designer',
+          'mobile_number': '9820011223',
+          'business_address': 'Plot 7, Prahlad Nagar, Ahmedabad',
+          'location': 'Plot 7 • Prahlad Nagar',
+          'website': 'https://kapoorinteriors.in',
+          'google_maps_link': 'https://maps.google.com/?q=23.025,72.573',
+          'area': 'Prahlad Nagar',
+          'plot_no': 'Plot 7',
+          'latitude': 23.025,
+          'longitude': 72.573,
+          'has_coordinates': true,
+          'media_count': 2,
+        },
+      ],
+    });
+  }
 }

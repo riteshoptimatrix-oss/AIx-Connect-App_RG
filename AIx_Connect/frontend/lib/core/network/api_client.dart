@@ -119,6 +119,19 @@ class ApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> patch(
+    String path, {
+    Map<String, dynamic>? body,
+    bool requiresAuth = false,
+  }) async {
+    return _send(
+      method: 'PATCH',
+      path: path,
+      body: body,
+      requiresAuth: requiresAuth,
+    );
+  }
+
   Future<Map<String, dynamic>> delete(
     String path, {
     bool requiresAuth = false,
@@ -222,6 +235,14 @@ class ApiClient {
       } else if (method == 'PUT') {
         response = await _httpClient
             .put(
+              uri,
+              headers: headers,
+              body: body != null ? jsonEncode(body) : null,
+            )
+            .timeout(AppConfig.connectTimeout);
+      } else if (method == 'PATCH') {
+        response = await _httpClient
+            .patch(
               uri,
               headers: headers,
               body: body != null ? jsonEncode(body) : null,

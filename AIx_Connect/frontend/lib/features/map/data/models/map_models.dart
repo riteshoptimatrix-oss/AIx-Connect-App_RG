@@ -51,6 +51,13 @@ class MapContact {
     this.isScannedCard = true,
     this.shareToken = '',
     this.shareUrl = '',
+    this.sourceType = 'contact',
+    this.ownerUserId,
+    this.connectionId,
+    this.username = '',
+    this.businessCategories = const [],
+    this.mediaCount = 0,
+    this.isDiscovered = false,
   });
 
   final String id;
@@ -74,6 +81,16 @@ class MapContact {
   final bool isScannedCard;
   final String shareToken;
   final String shareUrl;
+  final String sourceType;
+  final String? ownerUserId;
+  final String? connectionId;
+  final String username;
+  final List<String> businessCategories;
+  final int mediaCount;
+  final bool isDiscovered;
+
+  bool get isConnection => sourceType == 'connection';
+  bool get isNetworkHighlight => isConnection || isDiscovered;
 
   String get effectiveShareUrl {
     if (shareUrl.isNotEmpty) return shareUrl;
@@ -125,6 +142,13 @@ class MapContact {
       isScannedCard: isScannedCard,
       shareToken: shareToken,
       shareUrl: shareUrl,
+      sourceType: sourceType,
+      ownerUserId: ownerUserId,
+      connectionId: connectionId,
+      username: username,
+      businessCategories: businessCategories,
+      mediaCount: mediaCount,
+      isDiscovered: isDiscovered,
     );
   }
 
@@ -132,6 +156,10 @@ class MapContact {
     final rawPhones = json['phone_numbers'];
     final phones = rawPhones is List
         ? rawPhones.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : <String>[];
+    final rawCats = json['business_categories'];
+    final cats = rawCats is List
+        ? rawCats.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
         : <String>[];
 
     final rawLat = json['latitude'];
@@ -160,6 +188,13 @@ class MapContact {
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
       shareToken: (json['share_token'] ?? '').toString(),
       shareUrl: (json['share_url'] ?? '').toString(),
+      sourceType: (json['source_type'] ?? 'contact').toString(),
+      ownerUserId: json['owner_user_id']?.toString(),
+      connectionId: json['connection_id']?.toString(),
+      username: (json['username'] ?? '').toString(),
+      businessCategories: cats,
+      mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
+      isDiscovered: json['is_discovered'] as bool? ?? false,
     );
   }
 }
@@ -230,6 +265,12 @@ class AskNetworkDirectoryItem {
     this.groupLabel = '',
     this.matchReasons = const [],
     this.score = 0,
+    this.latitude,
+    this.longitude,
+    this.hasCoordinates = false,
+    this.area = '',
+    this.plotNo = '',
+    this.mediaCount = 0,
   });
 
   final String id;
@@ -251,16 +292,57 @@ class AskNetworkDirectoryItem {
   final String groupLabel;
   final List<String> matchReasons;
   final int score;
+  final double? latitude;
+  final double? longitude;
+  final bool hasCoordinates;
+  final String area;
+  final String plotNo;
+  final int mediaCount;
 
   bool get isConnection => sourceType == 'connection';
 
   String get displayAddress =>
       businessAddress.isNotEmpty ? businessAddress : location;
 
+  MapContact toMapContact() {
+    final phones = <String>[
+      if (mobileNumber.isNotEmpty) mobileNumber,
+      ...additionalMobileNumbers,
+    ];
+    return MapContact(
+      id: isConnection ? 'conn-$id' : id,
+      userId: userId ?? id,
+      fullName: contactName,
+      company: businessName,
+      designation: businessCategories.isNotEmpty
+          ? businessCategories.join(' • ')
+          : profession,
+      phoneNumbers: phones,
+      email: email,
+      website: website,
+      address: displayAddress,
+      otherInfo: groupLabel,
+      area: area,
+      plotNo: plotNo,
+      latitude: latitude,
+      longitude: longitude,
+      mapUrl: googleMapsLink,
+      sourceType: sourceType,
+      ownerUserId: userId,
+      connectionId: connectionId,
+      username: username,
+      businessCategories: businessCategories,
+      mediaCount: mediaCount,
+      isDiscovered: true,
+    );
+  }
+
   factory AskNetworkDirectoryItem.fromJson(Map<String, dynamic> json) {
     final rawCats = json['business_categories'];
     final rawExtra = json['additional_mobile_numbers'];
     final rawReasons = json['match_reasons'];
+    final rawLat = json['latitude'];
+    final rawLng = json['longitude'];
     return AskNetworkDirectoryItem(
       id: (json['id'] ?? '').toString(),
       sourceType: (json['source_type'] ?? 'contact').toString(),
@@ -290,6 +372,13 @@ class AskNetworkDirectoryItem {
               .toList()
           : const [],
       score: (json['score'] as num?)?.toInt() ?? 0,
+      latitude: rawLat is num ? rawLat.toDouble() : null,
+      longitude: rawLng is num ? rawLng.toDouble() : null,
+      hasCoordinates: json['has_coordinates'] as bool? ??
+          (rawLat is num && rawLng is num),
+      area: (json['area'] ?? '').toString(),
+      plotNo: (json['plot_no'] ?? '').toString(),
+      mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
     );
   }
 }

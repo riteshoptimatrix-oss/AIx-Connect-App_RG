@@ -9,6 +9,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/forgot_password_screen.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../connections/presentation/providers/connections_provider.dart';
+import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../widgets/business_profile_widgets.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -303,6 +304,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       );
                     },
                   ),
+                  const SizedBox(height: 16),
+                  const CompanyMediaManagerCard(),
                   const SizedBox(height: 24),
                 ],
               ),
