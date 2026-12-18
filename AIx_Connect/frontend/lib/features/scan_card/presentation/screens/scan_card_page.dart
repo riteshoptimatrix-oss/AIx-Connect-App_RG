@@ -756,8 +756,6 @@ class _ExtractedContactFormCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final extract = provider.extractedResult!;
-
     return Material(
       color: AppColors.surfaceWhite,
       shape: RoundedRectangleBorder(
@@ -1021,44 +1019,6 @@ class _ExtractedContactFormCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (extract.rawFrontText.isNotEmpty ||
-                  extract.rawBackText.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text(
-                    'View Raw OCR Text',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  children: [
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: SelectableText(
-                        [
-                          if (extract.rawFrontText.isNotEmpty)
-                            'FRONT:\n${extract.rawFrontText}',
-                          if (extract.rawBackText.isNotEmpty)
-                            'BACK:\n${extract.rawBackText}',
-                        ].join('\n\n'),
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
               const SizedBox(height: 18),
               BrandButton(
                 label: provider.savedContact == null

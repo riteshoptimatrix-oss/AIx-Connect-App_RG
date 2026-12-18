@@ -32,6 +32,31 @@ _PHONE_RE = re.compile(
     r"(?:\+?\d{1,3}[\s.\-]?)?(?:\(?\d{2,5}\)?[\s.\-]?)?\d{3,5}[\s.\-]?\d{3,5}"
 )
 
+_VALID_TLDS = {
+    "com", "in", "org", "net", "co", "io", "ai", "info", "biz", "edu", "gov",
+    "me", "us", "uk", "dev", "app", "xyz", "tech", "online", "store", "site",
+    "cloud", "pro", "agency", "studio", "solutions", "digital", "name",
+}
+
+
+def _split_camel_case(text: str) -> str:
+    """Insert spaces at camelCase boundaries (e.g. VishalShah -> Vishal Shah)."""
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    spaced = re.sub(r",(?=\S)", ", ", spaced)
+    return " ".join(spaced.split())
+
+
+def _is_valid_website_candidate(candidate: str) -> bool:
+    lower = candidate.lower()
+    if lower.startswith(("http://", "https://", "www.")):
+        return True
+    host = lower.split("/", 1)[0]
+    if "." not in host:
+        return False
+    tld = host.rsplit(".", 1)[-1]
+    return tld in _VALID_TLDS
+
+
 _DESIGNATION_KEYWORDS = (
     "ceo",
     "cto",
@@ -65,6 +90,20 @@ _DESIGNATION_KEYWORDS = (
     "professor",
     "sales",
     "marketing",
+    "entrepreneur",
+    "business owner",
+    "businessman",
+    "industrialist",
+    "trader",
+    "manufacturer",
+    "exporter",
+    "importer",
+    "dealer",
+    "distributor",
+    "contractor",
+    "freelancer",
+    "advisor",
+    "broker",
 )
 
 _COMPANY_KEYWORDS = (
@@ -93,6 +132,17 @@ _COMPANY_KEYWORDS = (
     "ventures",
     "digital",
     "connect",
+    "matrix",
+    "infotech",
+    "software",
+    "works",
+    "traders",
+    "exports",
+    "imports",
+    "pharma",
+    "textiles",
+    "plastics",
+    "engineering",
 )
 
 _ADDRESS_KEYWORDS = (
@@ -247,11 +297,13 @@ def parse_business_card_lines(
                 emails.append(lower_email)
             line_consumed = True
 
-        # Extract websites (ignore substrings of already-extracted emails)
+        # Extract websites (ignore substrings of already-extracted emails and non-TLD dots like Opp.SeemaHall)
         line_without_emails = _EMAIL_RE.sub(" ", cleaned_line)
         for match in _URL_RE.findall(line_without_emails):
             candidate = match.strip(".,;)")
             if "@" in candidate or len(candidate) < 4:
+                continue
+            if not _is_valid_website_candidate(candidate):
                 continue
             normalized = candidate.lower()
             if not normalized.startswith(("http://", "https://")):
@@ -283,19 +335,23 @@ def parse_business_card_lines(
     address_parts: List[str] = []
     other_parts: List[str] = []
 
+    unmatched_lines: List[str] = []
+
     for line in remaining_lines:
-        lower = line.lower()
+        normalized_line = _split_camel_case(line)
+        lower = normalized_line.lower()
 
         # Check address indicators or 6-digit PIN / 5-digit ZIP with comma
         has_address_kw = any(
             re.search(rf"\b{re.escape(kw)}\b", lower) for kw in _ADDRESS_KEYWORDS
         )
-        has_postal_code = bool(re.search(r"\b\d{5,6}\b", line)) and (
-            "," in line or len(line.split()) >= 3
+        has_postal_code = bool(re.search(r"\b\d{5,6}\b", normalized_line)) and (
+            "," in normalized_line or len(normalized_line.split()) >= 3
         )
         if has_address_kw or has_postal_code:
-            if line not in address_parts:
-                address_parts.append(line)
+            cleaned_addr = normalized_line.rstrip(",").strip()
+            if cleaned_addr and cleaned_addr not in address_parts:
+                address_parts.append(cleaned_addr)
             continue
 
         # Check designation
@@ -303,32 +359,44 @@ def parse_business_card_lines(
             re.search(rf"\b{re.escape(kw)}\b", lower)
             for kw in _DESIGNATION_KEYWORDS
         ):
-            designation = line
+            designation = normalized_line
             continue
 
         # Check company keywords
         if not company and any(
             re.search(rf"\b{re.escape(kw)}\b", lower) for kw in _COMPANY_KEYWORDS
         ):
-            company = line
+            company = normalized_line
             continue
 
-        # Candidate for full name: 2..4 alphabetic words, mostly capitalized
-        words = [w for w in re.split(r"\s+", line) if w]
+        # Candidate for full name: 2..4 alphabetic words (including split CamelCase like VishalShah)
+        words = [w for w in re.split(r"\s+", normalized_line) if w]
         alpha_words = [w for w in words if re.match(r"^[A-Za-z.\-']+$", w)]
         if (
             not full_name
             and 2 <= len(words) <= 4
             and len(alpha_words) == len(words)
+            and not any(ch.isdigit() for ch in normalized_line)
+        ):
+            full_name = normalized_line
+            continue
+
+        if normalized_line not in unmatched_lines:
+            unmatched_lines.append(normalized_line)
+
+    joined_address = ", ".join(address_parts)
+    joined_address_lower = joined_address.lower()
+
+    for line in unmatched_lines:
+        if joined_address_lower and line.lower() in joined_address_lower:
+            continue
+        if (
+            not company
+            and len(line) <= 45
             and not any(ch.isdigit() for ch in line)
         ):
-            full_name = line
-            continue
-
-        if not company and len(line) <= 45 and not any(ch.isdigit() for ch in line):
             company = line
             continue
-
         if line not in other_parts:
             other_parts.append(line)
 
@@ -339,7 +407,7 @@ def parse_business_card_lines(
         phone_numbers=phones,
         email=emails[0] if emails else "",
         website=websites[0] if websites else "",
-        address=", ".join(address_parts),
+        address=joined_address,
         other_info="\n".join(other_parts),
         raw_front_text="\n".join(front_lines),
         raw_back_text="\n".join(back_lines),
