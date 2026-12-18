@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # Optional Gemini AI Card Parser
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3-flash-preview"
 
     @field_validator("JWT_SECRET_KEY")
     @classmethod
