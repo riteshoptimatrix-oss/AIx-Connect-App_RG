@@ -112,8 +112,9 @@ class ApiClient {
     try {
       final streamed = await _httpClient
           .send(request)
-          .timeout(const Duration(seconds: 45));
-      final response = await http.Response.fromStream(streamed);
+          .timeout(const Duration(seconds: 90));
+      final response = await http.Response.fromStream(streamed)
+          .timeout(const Duration(seconds: 90));
       return _handleResponse(response);
     } on TimeoutException {
       throw const ApiException(

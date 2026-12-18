@@ -54,51 +54,62 @@ async def parse_with_gemini_api(
         back_text=back_text,
     )
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.GEMINI_MODEL}:generateContent?key={api_key}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
-    }
+    candidate_models = [settings.GEMINI_MODEL]
+    for fallback_model in ("gemini-3.1-flash-lite-preview",):
+        if fallback_model not in candidate_models:
+            candidate_models.append(fallback_model)
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        for model_name in candidate_models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model_name}:generateContent?key={api_key}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "responseMimeType": "application/json",
+                },
+            }
 
-        candidates = data.get("candidates") or []
-        if not candidates:
-            return None
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        if not parts:
-            return None
-        raw_json = parts[0].get("text", "").strip()
-        parsed = json.loads(raw_json)
-        if not isinstance(parsed, dict):
-            return None
+            try:
+                resp = await client.post(url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
 
-        phones = parsed.get("phone_numbers") or []
-        if not isinstance(phones, list):
-            phones = []
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    continue
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                if not parts:
+                    continue
+                raw_json = parts[0].get("text", "").strip()
+                parsed = json.loads(raw_json)
+                if not isinstance(parsed, dict):
+                    continue
 
-        return ScanCardExtractResponse(
-            full_name=str(parsed.get("full_name") or "").strip(),
-            company=str(parsed.get("company") or "").strip(),
-            designation=str(parsed.get("designation") or "").strip(),
-            phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
-            email=str(parsed.get("email") or "").strip().lower(),
-            website=str(parsed.get("website") or "").strip(),
-            address=str(parsed.get("address") or "").strip(),
-            other_info=str(parsed.get("other_info") or "").strip(),
-            raw_front_text="\n".join(front_lines),
-            raw_back_text="\n".join(back_lines),
-        )
-    except Exception as exc:
-        logger.warning("Gemini AI parser unavailable, falling back to local parser: %s", exc)
-        return None
+                phones = parsed.get("phone_numbers") or []
+                if not isinstance(phones, list):
+                    phones = []
+
+                return ScanCardExtractResponse(
+                    full_name=str(parsed.get("full_name") or "").strip(),
+                    company=str(parsed.get("company") or "").strip(),
+                    designation=str(parsed.get("designation") or "").strip(),
+                    phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
+                    email=str(parsed.get("email") or "").strip().lower(),
+                    website=str(parsed.get("website") or "").strip(),
+                    address=str(parsed.get("address") or "").strip(),
+                    other_info=str(parsed.get("other_info") or "").strip(),
+                    raw_front_text="\n".join(front_lines),
+                    raw_back_text="\n".join(back_lines),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Gemini model '%s' unavailable (%s), trying next fallback...",
+                    model_name,
+                    exc,
+                )
+
+    return None

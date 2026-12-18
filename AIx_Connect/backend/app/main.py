@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from typing import AsyncIterator
@@ -22,11 +23,23 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info("Connecting to MongoDB...")
     await mongodb.connect()
     logger.info("MongoDB connected and indexes verified.")
+    asyncio.create_task(asyncio.to_thread(_warm_ocr_engine))
     try:
         yield
     finally:
         logger.info("Closing MongoDB connection...")
         await mongodb.disconnect()
+
+
+def _warm_ocr_engine() -> None:
+    """Pre-initialize RapidOCR in background so first card scan is fast."""
+    try:
+        from app.services.ocr_service import _get_ocr_engine
+
+        _get_ocr_engine()
+        logger.info("RapidOCR engine pre-warmed.")
+    except Exception as exc:
+        logger.warning("RapidOCR pre-warm skipped: %s", exc)
 
 
 def create_app() -> FastAPI:
