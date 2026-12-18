@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../providers/contacts_provider.dart';
@@ -58,7 +59,7 @@ class _ContactsPageState extends State<ContactsPage> {
     );
   }
 
-  Future<void> _deleteContact(SavedScannedContact contact) async {
+  Future<bool> _deleteContact(SavedScannedContact contact) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -78,10 +79,10 @@ class _ContactsPageState extends State<ContactsPage> {
       ),
     );
 
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
 
     final ok = await context.read<ContactsProvider>().deleteContact(contact.id);
-    if (!mounted) return;
+    if (!mounted) return false;
     if (ok) {
       context.read<DashboardProvider>().loadDashboard(force: true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -91,143 +92,16 @@ class _ContactsPageState extends State<ContactsPage> {
         ),
       );
     }
+    return ok;
   }
 
   void _showContactDetails(SavedScannedContact contact) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor:
-                      AppColors.indigoPrimary.withValues(alpha: 0.12),
-                  child: Text(
-                    contact.fullName.isNotEmpty
-                        ? contact.fullName[0].toUpperCase()
-                        : 'C',
-                    style: const TextStyle(
-                      color: AppColors.indigoPrimary,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        contact.fullName,
-                        style: const TextStyle(
-                          fontSize: 18.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      if (contact.designation.isNotEmpty ||
-                          contact.company.isNotEmpty)
-                        Text(
-                          [contact.designation, contact.company]
-                              .where((s) => s.isNotEmpty)
-                              .join(' • '),
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            ...contact.phoneNumbers.map(
-              (phone) => ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.phone_outlined,
-                  color: AppColors.indigoPrimary,
-                ),
-                title: Text(phone),
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  onPressed: () => _copyValue('Phone', phone),
-                ),
-              ),
-            ),
-            if (contact.email.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.mail_outline_rounded,
-                  color: AppColors.ceruleanAccent,
-                ),
-                title: Text(contact.email),
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  onPressed: () => _copyValue('Email', contact.email),
-                ),
-              ),
-            if (contact.website.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.language_rounded,
-                  color: AppColors.magentaRose,
-                ),
-                title: Text(contact.website),
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  onPressed: () => _copyValue('Website', contact.website),
-                ),
-              ),
-            if (contact.address.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.location_on_outlined,
-                  color: AppColors.success,
-                ),
-                title: Text(contact.address),
-              ),
-            if (contact.otherInfo.isNotEmpty)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.notes_rounded,
-                  color: AppColors.textSecondary,
-                ),
-                title: Text(contact.otherInfo),
-              ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.of(sheetContext).pop();
-                  _deleteContact(contact);
-                },
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.error,
-                  side: const BorderSide(color: AppColors.error),
-                ),
-                icon: const Icon(Icons.delete_outline_rounded),
-                label: const Text('Delete Contact'),
-              ),
-            ),
-          ],
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _ContactDetailsPage(
+          contact: contact,
+          onCopy: _copyValue,
+          onDelete: () => _deleteContact(contact),
         ),
       ),
     );
@@ -670,6 +544,284 @@ class _ContactCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ContactDetailsPage extends StatelessWidget {
+  const _ContactDetailsPage({
+    required this.contact,
+    required this.onCopy,
+    required this.onDelete,
+  });
+
+  final SavedScannedContact contact;
+  final Future<void> Function(String label, String value) onCopy;
+  final Future<bool> Function() onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = [contact.designation, contact.company]
+        .where((s) => s.isNotEmpty)
+        .join(' • ');
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: AppColors.surfaceWhite,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: const Text(
+          'Contact Details',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        actions: [
+          if (contact.isScannedCard)
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.magentaRose.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Scanned',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.magentaRose,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      body: BrandBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 30,
+                        backgroundColor: Colors.white.withValues(alpha: 0.22),
+                        child: Text(
+                          contact.fullName.isNotEmpty
+                              ? contact.fullName[0].toUpperCase()
+                              : 'C',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              contact.fullName,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: Colors.white.withValues(alpha: 0.88),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Material(
+                  color: AppColors.surfaceWhite,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: const BorderSide(color: AppColors.borderLight),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Column(
+                      children: [
+                        ...contact.phoneNumbers.map(
+                          (phone) => _DetailInfoTile(
+                            icon: Icons.phone_outlined,
+                            iconColor: AppColors.indigoPrimary,
+                            label: 'Phone',
+                            value: phone,
+                            onCopy: () => onCopy('Phone', phone),
+                          ),
+                        ),
+                        if (contact.email.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.mail_outline_rounded,
+                            iconColor: AppColors.ceruleanAccent,
+                            label: 'Email',
+                            value: contact.email,
+                            onCopy: () => onCopy('Email', contact.email),
+                          ),
+                        if (contact.website.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.language_rounded,
+                            iconColor: AppColors.magentaRose,
+                            label: 'Website',
+                            value: contact.website,
+                            onCopy: () => onCopy('Website', contact.website),
+                          ),
+                        if (contact.address.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.location_on_outlined,
+                            iconColor: AppColors.success,
+                            label: 'Address',
+                            value: contact.address,
+                            onCopy: () => onCopy('Address', contact.address),
+                          ),
+                        if (contact.otherInfo.isNotEmpty)
+                          _DetailInfoTile(
+                            icon: Icons.notes_rounded,
+                            iconColor: AppColors.textSecondary,
+                            label: 'Notes',
+                            value: contact.otherInfo,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final deleted = await onDelete();
+                      if (deleted && context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.error,
+                      side: const BorderSide(color: AppColors.error),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    label: const Text(
+                      'Delete Contact',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailInfoTile extends StatelessWidget {
+  const _DetailInfoTile({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.value,
+    this.onCopy,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final String value;
+  final VoidCallback? onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 19, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textPrimary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onCopy != null)
+            IconButton(
+              tooltip: 'Copy $label',
+              icon: const Icon(
+                Icons.copy_rounded,
+                size: 18,
+                color: AppColors.textSecondary,
+              ),
+              onPressed: onCopy,
+            ),
+        ],
       ),
     );
   }
