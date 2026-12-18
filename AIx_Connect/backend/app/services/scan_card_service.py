@@ -71,6 +71,8 @@ class ScanCardService:
         self,
         user_id: str,
         payload: ScannedContactCreate,
+        *,
+        is_scanned_card: bool = True,
     ) -> ScannedContactResponse:
         if payload.client_request_id:
             existing = await self.contacts.find_one(
@@ -115,6 +117,7 @@ class ScanCardService:
             map_url=payload.map_url,
             raw_front_text=payload.raw_front_text,
             raw_back_text=payload.raw_back_text,
+            is_scanned_card=is_scanned_card,
             client_request_id=payload.client_request_id,
         )
 

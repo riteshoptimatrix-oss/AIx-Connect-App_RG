@@ -11,6 +11,7 @@ class ContactsProvider extends ChangeNotifier {
 
   List<SavedScannedContact> _contacts = const [];
   bool _isLoading = false;
+  bool _isSaving = false;
   bool _hasLoaded = false;
   bool _sessionExpired = false;
   String? _errorMessage;
@@ -18,6 +19,7 @@ class ContactsProvider extends ChangeNotifier {
 
   List<SavedScannedContact> get contacts => _contacts;
   bool get isLoading => _isLoading;
+  bool get isSaving => _isSaving;
   bool get hasLoaded => _hasLoaded;
   bool get sessionExpired => _sessionExpired;
   String? get errorMessage => _errorMessage;
@@ -48,6 +50,63 @@ class ContactsProvider extends ChangeNotifier {
       _errorMessage = 'Unable to load contacts right now.';
     } finally {
       _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SavedScannedContact?> addManualContact({
+    required String fullName,
+    String company = '',
+    String designation = '',
+    List<String> phoneNumbers = const [],
+    String email = '',
+    String website = '',
+    String address = '',
+    String otherInfo = '',
+    String area = '',
+    String plotNo = '',
+    double? latitude,
+    double? longitude,
+    String mapUrl = '',
+  }) async {
+    if (_isSaving) return null;
+
+    _isSaving = true;
+    _errorMessage = null;
+    _sessionExpired = false;
+    notifyListeners();
+
+    try {
+      final created = await repository.createContact(
+        fullName: fullName,
+        company: company,
+        designation: designation,
+        phoneNumbers: phoneNumbers,
+        email: email,
+        website: website,
+        address: address,
+        otherInfo: otherInfo,
+        area: area,
+        plotNo: plotNo,
+        latitude: latitude,
+        longitude: longitude,
+        mapUrl: mapUrl,
+        clientRequestId: 'manual-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      _contacts = [created, ..._contacts];
+      _hasLoaded = true;
+      return created;
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        _sessionExpired = true;
+      }
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Failed to save contact. Please try again.';
+      return null;
+    } finally {
+      _isSaving = false;
       notifyListeners();
     }
   }

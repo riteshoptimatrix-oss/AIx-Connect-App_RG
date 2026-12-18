@@ -201,3 +201,58 @@ async def test_areas_and_map_contacts_endpoints_and_migration(
     assert filtered_resp.status_code == 200
     assert len(filtered_resp.json()["items"]) == 1
     assert filtered_resp.json()["items"][0]["full_name"] == "Near Lead"
+
+
+@pytest.mark.asyncio
+async def test_manual_contact_create_appears_on_map(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_nominatim(*args: Any, **kwargs: Any) -> tuple[float, float]:
+        return (23.0301, 72.5177)
+
+    monkeypatch.setattr(
+        "app.services.scan_card_service.geocode_with_nominatim",
+        _fake_nominatim,
+    )
+
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Manual Adder",
+            "email": "manual@example.com",
+            "password": "Password123",
+        },
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    create_resp = await client.post(
+        "/api/v1/contacts",
+        headers=headers,
+        json={
+            "full_name": "Suresh Patel",
+            "company": "Patel Engineering",
+            "designation": "Founder",
+            "phone_numbers": ["+919825011223"],
+            "email": "suresh@pateleng.in",
+            "address": "Plot No. 18, GIDC Odhav, Ahmedabad-382415",
+            "client_request_id": "manual-001",
+        },
+    )
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    assert created["is_scanned_card"] is False
+    assert created["plot_no"] == "Plot 18"
+    assert created["area"] == "GIDC Odhav, Ahmedabad"
+    assert created["latitude"] == 23.0301
+    assert created["longitude"] == 72.5177
+
+    # Must immediately appear in /api/v1/map/contacts as a geocoded pin
+    map_resp = await client.get("/api/v1/map/contacts", headers=headers)
+    assert map_resp.status_code == 200
+    items = map_resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["full_name"] == "Suresh Patel"
+    assert items[0]["has_coordinates"] is True
+

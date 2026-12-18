@@ -23,6 +23,47 @@ class ContactsRepository {
     return const [];
   }
 
+  Future<SavedScannedContact> createContact({
+    required String fullName,
+    String company = '',
+    String designation = '',
+    List<String> phoneNumbers = const [],
+    String email = '',
+    String website = '',
+    String address = '',
+    String otherInfo = '',
+    String area = '',
+    String plotNo = '',
+    double? latitude,
+    double? longitude,
+    String mapUrl = '',
+    String? clientRequestId,
+  }) async {
+    final body = <String, dynamic>{
+      'full_name': fullName.trim(),
+      'company': company.trim(),
+      'designation': designation.trim(),
+      'phone_numbers': phoneNumbers,
+      'email': email.trim(),
+      'website': website.trim(),
+      'address': address.trim(),
+      'other_info': otherInfo.trim(),
+      'area': area.trim(),
+      'plot_no': plotNo.trim(),
+      'map_url': mapUrl.trim(),
+      'latitude': ?latitude,
+      'longitude': ?longitude,
+      'client_request_id': ?clientRequestId,
+    };
+
+    final json = await apiClient.post(
+      '/contacts',
+      requiresAuth: true,
+      body: body,
+    );
+    return SavedScannedContact.fromJson(json);
+  }
+
   Future<void> deleteContact(String contactId) async {
     final encodedId = Uri.encodeComponent(contactId);
     await apiClient.delete('/contacts/$encodedId', requiresAuth: true);

@@ -10,6 +10,7 @@ import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../map/presentation/providers/map_provider.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
 import '../providers/contacts_provider.dart';
+import 'add_contact_page.dart';
 
 class ContactsPage extends StatefulWidget {
   const ContactsPage({super.key, this.onScanCardTap});
@@ -58,6 +59,22 @@ class _ContactsPageState extends State<ContactsPage> {
         backgroundColor: AppColors.success,
       ),
     );
+  }
+
+  Future<void> _openAddContact() async {
+    final created = await Navigator.of(context).push<SavedScannedContact>(
+      MaterialPageRoute<SavedScannedContact>(
+        builder: (_) => const AddContactPage(),
+      ),
+    );
+    if (created != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${created.fullName} added to Contacts & Map.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
   }
 
   Future<bool> _deleteContact(SavedScannedContact contact) async {
@@ -179,6 +196,14 @@ class _ContactsPageState extends State<ContactsPage> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Add contact manually',
+                        onPressed: _openAddContact,
+                        icon: const Icon(
+                          Icons.person_add_alt_1_rounded,
+                          color: Colors.white,
                         ),
                       ),
                       IconButton(
@@ -306,29 +331,44 @@ class _ContactsPageState extends State<ContactsPage> {
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Scan a business card from the Scan Card tab to store phone numbers, company names, and details here.',
+                            'Add contacts manually or scan a visiting card to see them in Contacts and on the Map.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13.5,
                               color: AppColors.textSecondary,
                             ),
                           ),
-                          if (widget.onScanCardTap != null) ...[
-                            const SizedBox(height: 18),
-                            ElevatedButton.icon(
-                              onPressed: widget.onScanCardTap,
-                              style: ElevatedButton.styleFrom(
-                                minimumSize: const Size(0, 44),
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 20),
+                          const SizedBox(height: 18),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _openAddContact,
+                                icon: const Icon(
+                                  Icons.person_add_alt_1_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Add Manually'),
                               ),
-                              icon: const Icon(
-                                Icons.document_scanner_outlined,
-                                size: 18,
-                              ),
-                              label: const Text('Scan a Business Card'),
-                            ),
-                          ],
+                              if (widget.onScanCardTap != null)
+                                ElevatedButton.icon(
+                                  onPressed: widget.onScanCardTap,
+                                  style: ElevatedButton.styleFrom(
+                                    minimumSize: const Size(0, 44),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.document_scanner_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Scan a Business Card'),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
@@ -467,25 +507,29 @@ class _ContactCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (contact.isScannedCard)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.magentaRose.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Text(
-                        'Scanned',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.magentaRose,
-                        ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (contact.isScannedCard
+                              ? AppColors.magentaRose
+                              : AppColors.ceruleanAccent)
+                          .withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      contact.isScannedCard ? 'Scanned' : 'Manual',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: contact.isScannedCard
+                            ? AppColors.magentaRose
+                            : AppColors.ceruleanAccent,
                       ),
                     ),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

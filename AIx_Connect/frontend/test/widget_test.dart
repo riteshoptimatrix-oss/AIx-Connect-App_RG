@@ -10,6 +10,7 @@ import 'package:frontend/features/auth/data/repositories/auth_repository.dart';
 import 'package:frontend/features/auth/presentation/providers/auth_provider.dart';
 import 'package:frontend/features/contacts/data/repositories/contacts_repository.dart';
 import 'package:frontend/features/contacts/presentation/providers/contacts_provider.dart';
+import 'package:frontend/features/contacts/presentation/screens/add_contact_page.dart';
 import 'package:frontend/features/dashboard/data/models/dashboard_models.dart';
 import 'package:frontend/features/dashboard/data/repositories/dashboard_repository.dart';
 import 'package:frontend/features/dashboard/presentation/providers/dashboard_provider.dart';
@@ -92,14 +93,74 @@ class _UnavailableDashboardRepository extends DashboardRepository {
 }
 
 class _TestContactsRepository extends ContactsRepository {
-  _TestContactsRepository(SecureStorageService storage)
+  _TestContactsRepository(SecureStorageService storage, {this.mapRepo})
       : super(apiClient: ApiClient(secureStorage: storage));
 
   final List<SavedScannedContact> items = [];
+  final _TestMapRepository? mapRepo;
 
   @override
   Future<List<SavedScannedContact>> fetchContacts({String? query}) async {
     return List<SavedScannedContact>.from(items);
+  }
+
+  @override
+  Future<SavedScannedContact> createContact({
+    required String fullName,
+    String company = '',
+    String designation = '',
+    List<String> phoneNumbers = const [],
+    String email = '',
+    String website = '',
+    String address = '',
+    String otherInfo = '',
+    String area = '',
+    String plotNo = '',
+    double? latitude,
+    double? longitude,
+    String mapUrl = '',
+    String? clientRequestId,
+  }) async {
+    final created = SavedScannedContact(
+      id: 'manual-${items.length + 1}',
+      userId: 'user-123',
+      fullName: fullName,
+      company: company,
+      designation: designation,
+      phoneNumbers: phoneNumbers,
+      email: email,
+      website: website,
+      address: address,
+      otherInfo: otherInfo,
+      area: area.isNotEmpty ? area : 'GIDC Odhav, Ahmedabad',
+      plotNo: plotNo.isNotEmpty ? plotNo : 'Plot 18',
+      latitude: latitude ?? 23.0301,
+      longitude: longitude ?? 72.5177,
+      mapUrl: mapUrl,
+      isScannedCard: false,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    items.insert(0, created);
+    mapRepo?.items.insert(
+      0,
+      MapContact(
+        id: created.id,
+        userId: created.userId,
+        fullName: created.fullName,
+        company: created.company,
+        designation: created.designation,
+        phoneNumbers: created.phoneNumbers,
+        address: created.address,
+        area: created.area,
+        plotNo: created.plotNo,
+        latitude: created.latitude,
+        longitude: created.longitude,
+        mapUrl: created.mapUrl,
+        isScannedCard: false,
+      ),
+    );
+    return created;
   }
 }
 
@@ -557,6 +618,67 @@ void main() {
     expect(
       find.text('https://www.google.com/maps/place/Vatva/@23.025,72.575,17z'),
       findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Manual contact creation syncs to ContactsProvider and MapProvider',
+      (WidgetTester tester) async {
+    final storage = _InMemorySecureStorage();
+    final mapRepo = _TestMapRepository(storage);
+    final contactsRepo = _TestContactsRepository(storage, mapRepo: mapRepo);
+    final contactsProvider = ContactsProvider(repository: contactsRepo);
+    final mapProvider = MapProvider(
+      repository: mapRepo,
+      locationFetcher: () async => const UserLocationOutcome(
+        status: UserLocationStatus.granted,
+        position: LatLng(23.0225, 72.5714),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>(
+            create: (_) => AuthProvider(
+              authRepository: _TestAuthRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>.value(
+            value: contactsProvider,
+          ),
+          ChangeNotifierProvider<MapProvider>.value(value: mapProvider),
+        ],
+        child: MaterialApp(
+          home: AddContactPage(tileProvider: _SilentTestTileProvider()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Enter full name'),
+      'Suresh Patel',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Enter company name'),
+      'Patel Engineering',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Plot No., Street, Area, City, PIN'),
+      'Plot No. 18, GIDC Odhav, Ahmedabad',
+    );
+
+    await tester.ensureVisible(find.text('Save Contact'));
+    await tester.tap(find.text('Save Contact'));
+    await tester.pumpAndSettle();
+
+    expect(contactsProvider.contacts.length, 1);
+    expect(contactsProvider.contacts.first.fullName, 'Suresh Patel');
+    expect(contactsProvider.contacts.first.isScannedCard, isFalse);
+    expect(
+      mapProvider.mapPinContacts.any((c) => c.fullName == 'Suresh Patel'),
+      isTrue,
     );
     expect(tester.takeException(), isNull);
   });

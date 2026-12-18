@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../contacts/presentation/screens/add_contact_page.dart';
+import '../../../scan_card/data/models/scan_card_models.dart';
 import '../../data/models/map_models.dart';
 import '../providers/map_provider.dart';
 
@@ -206,6 +208,33 @@ class _MapPageState extends State<MapPage> {
     _mapController.move(target, zoom);
   }
 
+  Future<void> _openAddContact(MapProvider provider) async {
+    final created = await Navigator.of(context).push<SavedScannedContact>(
+      MaterialPageRoute<SavedScannedContact>(
+        builder: (_) => AddContactPage(tileProvider: widget.tileProvider),
+      ),
+    );
+    if (created == null || !mounted) return;
+
+    await provider.loadMapContacts(force: true);
+    if (!mounted) return;
+
+    final matches = provider.listContacts.where((c) => c.id == created.id);
+    if (matches.isNotEmpty) {
+      final mapContact = matches.first;
+      if (mapContact.hasCoordinates) {
+        provider.setViewMode(MapViewMode.map);
+        provider.selectContact(mapContact);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _mapController.move(mapContact.latLng!, 14.0);
+          }
+        });
+      }
+    }
+    _showSnackBar('${created.fullName} added to Contacts & Map.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<MapProvider>();
@@ -226,6 +255,7 @@ class _MapPageState extends State<MapPage> {
           searchController: _searchController,
           pinCount: pins.length,
           totalCount: listItems.length,
+          onAddContactTap: () => _openAddContact(provider),
           onRefreshTap: () async {
             _lastAutoCenteredUserPos = null;
             _hasAutoFittedPins = false;
@@ -416,6 +446,15 @@ class _MapPageState extends State<MapPage> {
                   child: const Icon(Icons.zoom_out_map_rounded),
                 ),
               ],
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'add_contact_map_btn',
+                tooltip: 'Add contact manually',
+                backgroundColor: AppColors.indigoPrimary,
+                foregroundColor: Colors.white,
+                onPressed: () => _openAddContact(provider),
+                child: const Icon(Icons.person_add_alt_1_rounded),
+              ),
               if (provider.isManualLocation) ...[
                 const SizedBox(height: 8),
                 ActionChip(
@@ -765,6 +804,7 @@ class _MapControlsHeader extends StatelessWidget {
     required this.searchController,
     required this.pinCount,
     required this.totalCount,
+    required this.onAddContactTap,
     required this.onRefreshTap,
   });
 
@@ -772,6 +812,7 @@ class _MapControlsHeader extends StatelessWidget {
   final TextEditingController searchController;
   final int pinCount;
   final int totalCount;
+  final VoidCallback onAddContactTap;
   final VoidCallback onRefreshTap;
 
   @override
@@ -837,7 +878,15 @@ class _MapControlsHeader extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
+              IconButton(
+                tooltip: 'Add contact manually',
+                icon: const Icon(
+                  Icons.person_add_alt_1_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                onPressed: onAddContactTap,
+              ),
               IconButton(
                 tooltip: 'Refresh location & pins',
                 icon: const Icon(

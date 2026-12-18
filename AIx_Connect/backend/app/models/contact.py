@@ -21,6 +21,7 @@ def new_contact_document(
     map_url: str = "",
     raw_front_text: str = "",
     raw_back_text: str = "",
+    is_scanned_card: bool = True,
     client_request_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Construct a MongoDB document for a saved/scanned contact."""
@@ -42,7 +43,7 @@ def new_contact_document(
         "map_url": map_url.strip(),
         "raw_front_text": raw_front_text.strip(),
         "raw_back_text": raw_back_text.strip(),
-        "is_scanned_card": True,
+        "is_scanned_card": is_scanned_card,
         "client_request_id": client_request_id,
         "created_at": now,
         "updated_at": now,

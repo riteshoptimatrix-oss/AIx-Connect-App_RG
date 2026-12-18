@@ -12,7 +12,12 @@ from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
 from app.models.contact import serialize_contact_document
 from app.schemas.auth import MessageResponse, UserResponse
-from app.schemas.scan_card import ScannedContactResponse
+from app.schemas.scan_card import (
+    ScannedContactCreate,
+    ScannedContactResponse,
+    ScannedContactUpdate,
+)
+from app.services.scan_card_service import ScanCardService
 
 router = APIRouter(prefix="/contacts", tags=["Contacts"])
 
@@ -70,6 +75,47 @@ async def list_contacts(
     async for doc in cursor:
         items.append(ScannedContactResponse(**serialize_contact_document(doc)))
     return ContactsListResponse(items=items)
+
+
+@router.post(
+    "",
+    response_model=ScannedContactResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Manually create a contact with automatic area/plot extraction and geocoding",
+)
+async def create_manual_contact(
+    payload: ScannedContactCreate,
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> ScannedContactResponse:
+    current_user, _ = session
+    service = ScanCardService(db)
+    return await service.save_contact(
+        user_id=current_user.id,
+        payload=payload,
+        is_scanned_card=False,
+    )
+
+
+@router.put(
+    "/{contact_id}",
+    response_model=ScannedContactResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update a contact owned by the authenticated user",
+)
+async def update_contact(
+    contact_id: str,
+    payload: ScannedContactUpdate,
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> ScannedContactResponse:
+    current_user, _ = session
+    service = ScanCardService(db)
+    return await service.update_contact(
+        user_id=current_user.id,
+        contact_id=contact_id,
+        payload=payload,
+    )
 
 
 @router.delete(
