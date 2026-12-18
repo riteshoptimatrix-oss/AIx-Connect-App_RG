@@ -24,5 +24,16 @@ class AppConfig {
     return base;
   }
 
+  static String get webSocketUrl {
+    final base = apiBaseUrl;
+    if (base.startsWith('https://')) {
+      return 'wss://${base.substring('https://'.length)}/ws';
+    }
+    if (base.startsWith('http://')) {
+      return 'ws://${base.substring('http://'.length)}/ws';
+    }
+    return '$base/ws';
+  }
+
   static const Duration connectTimeout = Duration(seconds: 60);
 }

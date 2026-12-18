@@ -1,0 +1,297 @@
+class PublicUserProfile {
+  const PublicUserProfile({
+    required this.id,
+    required this.fullName,
+    this.username = '',
+    this.email = '',
+    this.headline = '',
+    this.company = '',
+    this.avatarUrl = '',
+    this.relationshipStatus = 'NONE',
+    this.requestId,
+    this.connectionId,
+  });
+
+  final String id;
+  final String fullName;
+  final String username;
+  final String email;
+  final String headline;
+  final String company;
+  final String avatarUrl;
+  final String relationshipStatus; // NONE, PENDING_SENT, PENDING_RECEIVED, CONNECTED
+  final String? requestId;
+  final String? connectionId;
+
+  bool get isConnected => relationshipStatus == 'CONNECTED';
+  bool get isPendingSent => relationshipStatus == 'PENDING_SENT';
+  bool get isPendingReceived => relationshipStatus == 'PENDING_RECEIVED';
+
+  PublicUserProfile copyWith({
+    String? relationshipStatus,
+    String? requestId,
+    String? connectionId,
+  }) {
+    return PublicUserProfile(
+      id: id,
+      fullName: fullName,
+      username: username,
+      email: email,
+      headline: headline,
+      company: company,
+      avatarUrl: avatarUrl,
+      relationshipStatus: relationshipStatus ?? this.relationshipStatus,
+      requestId: requestId ?? this.requestId,
+      connectionId: connectionId ?? this.connectionId,
+    );
+  }
+
+  factory PublicUserProfile.fromJson(Map<String, dynamic> json) {
+    return PublicUserProfile(
+      id: (json['id'] ?? '').toString(),
+      fullName: (json['full_name'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      headline: (json['headline'] ?? '').toString(),
+      company: (json['company'] ?? '').toString(),
+      avatarUrl: (json['avatar_url'] ?? '').toString(),
+      relationshipStatus: (json['relationship_status'] ?? 'NONE').toString(),
+      requestId: json['request_id']?.toString(),
+      connectionId: json['connection_id']?.toString(),
+    );
+  }
+}
+
+class DiscoverUsersResult {
+  const DiscoverUsersResult({
+    required this.items,
+    required this.totalCount,
+    required this.hasMore,
+  });
+
+  final List<PublicUserProfile> items;
+  final int totalCount;
+  final bool hasMore;
+}
+
+class ConnectionRequestModel {
+  const ConnectionRequestModel({
+    required this.id,
+    required this.senderId,
+    required this.receiverId,
+    required this.status,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.user,
+  });
+
+  final String id;
+  final String senderId;
+  final String receiverId;
+  final String status;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final PublicUserProfile user;
+
+  factory ConnectionRequestModel.fromJson(Map<String, dynamic> json) {
+    return ConnectionRequestModel(
+      id: (json['id'] ?? '').toString(),
+      senderId: (json['sender_id'] ?? '').toString(),
+      receiverId: (json['receiver_id'] ?? '').toString(),
+      status: (json['status'] ?? 'PENDING').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ??
+          DateTime.now(),
+      user: PublicUserProfile.fromJson(
+        (json['user'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
+  }
+}
+
+class ConnectionItemModel {
+  const ConnectionItemModel({
+    required this.id,
+    required this.connectedAt,
+    required this.user,
+  });
+
+  final String id;
+  final DateTime connectedAt;
+  final PublicUserProfile user;
+
+  factory ConnectionItemModel.fromJson(Map<String, dynamic> json) {
+    return ConnectionItemModel(
+      id: (json['id'] ?? '').toString(),
+      connectedAt:
+          DateTime.tryParse((json['connected_at'] ?? '').toString()) ??
+          DateTime.now(),
+      user: PublicUserProfile.fromJson(
+        (json['user'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
+  }
+}
+
+class ConnectionsSummaryModel {
+  const ConnectionsSummaryModel({
+    this.connectionsCount = 0,
+    this.receivedPendingCount = 0,
+    this.sentPendingCount = 0,
+  });
+
+  final int connectionsCount;
+  final int receivedPendingCount;
+  final int sentPendingCount;
+
+  factory ConnectionsSummaryModel.fromJson(Map<String, dynamic> json) {
+    return ConnectionsSummaryModel(
+      connectionsCount: (json['connections_count'] as num?)?.toInt() ?? 0,
+      receivedPendingCount:
+          (json['received_pending_count'] as num?)?.toInt() ?? 0,
+      sentPendingCount: (json['sent_pending_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ConnectionRequestActionResult {
+  const ConnectionRequestActionResult({
+    required this.message,
+    required this.status,
+    required this.requestId,
+    this.connectionId,
+    this.user,
+  });
+
+  final String message;
+  final String status;
+  final String requestId;
+  final String? connectionId;
+  final PublicUserProfile? user;
+
+  factory ConnectionRequestActionResult.fromJson(Map<String, dynamic> json) {
+    final rawUser = json['user'];
+    return ConnectionRequestActionResult(
+      message: (json['message'] ?? '').toString(),
+      status: (json['status'] ?? '').toString(),
+      requestId: (json['request_id'] ?? '').toString(),
+      connectionId: json['connection_id']?.toString(),
+      user: rawUser is Map<String, dynamic>
+          ? PublicUserProfile.fromJson(rawUser)
+          : null,
+    );
+  }
+}
+
+class ChatMessageModel {
+  const ChatMessageModel({
+    required this.id,
+    required this.conversationId,
+    required this.senderId,
+    required this.receiverId,
+    required this.content,
+    required this.createdAt,
+    this.readAt,
+  });
+
+  final String id;
+  final String conversationId;
+  final String senderId;
+  final String receiverId;
+  final String content;
+  final DateTime createdAt;
+  final DateTime? readAt;
+
+  factory ChatMessageModel.fromJson(Map<String, dynamic> json) {
+    return ChatMessageModel(
+      id: (json['id'] ?? '').toString(),
+      conversationId: (json['conversation_id'] ?? '').toString(),
+      senderId: (json['sender_id'] ?? '').toString(),
+      receiverId: (json['receiver_id'] ?? '').toString(),
+      content: (json['content'] ?? '').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+      readAt: json['read_at'] != null
+          ? DateTime.tryParse(json['read_at'].toString())
+          : null,
+    );
+  }
+}
+
+class ChatConversationModel {
+  const ChatConversationModel({
+    required this.id,
+    required this.participants,
+    required this.otherUser,
+    this.lastMessageText = '',
+    this.lastMessageSenderId = '',
+    this.lastMessageAt,
+    this.unreadCount = 0,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final List<String> participants;
+  final PublicUserProfile otherUser;
+  final String lastMessageText;
+  final String lastMessageSenderId;
+  final DateTime? lastMessageAt;
+  final int unreadCount;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  factory ChatConversationModel.fromJson(Map<String, dynamic> json) {
+    final rawParts = json['participants'];
+    return ChatConversationModel(
+      id: (json['id'] ?? '').toString(),
+      participants: rawParts is List
+          ? rawParts.map((e) => e.toString()).toList()
+          : const [],
+      otherUser: PublicUserProfile.fromJson(
+        (json['other_user'] as Map<String, dynamic>?) ?? const {},
+      ),
+      lastMessageText: (json['last_message_text'] ?? '').toString(),
+      lastMessageSenderId: (json['last_message_sender_id'] ?? '').toString(),
+      lastMessageAt: json['last_message_at'] != null
+          ? DateTime.tryParse(json['last_message_at'].toString())
+          : null,
+      unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class ChatMessagesResult {
+  const ChatMessagesResult({
+    required this.conversation,
+    required this.items,
+  });
+
+  final ChatConversationModel conversation;
+  final List<ChatMessageModel> items;
+
+  factory ChatMessagesResult.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return ChatMessagesResult(
+      conversation: ChatConversationModel.fromJson(
+        (json['conversation'] as Map<String, dynamic>?) ?? const {},
+      ),
+      items: rawItems is List
+          ? rawItems
+              .whereType<Map<String, dynamic>>()
+              .map(ChatMessageModel.fromJson)
+              .toList()
+          : const [],
+    );
+  }
+}

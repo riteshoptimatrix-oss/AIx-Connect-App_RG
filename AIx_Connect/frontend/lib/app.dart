@@ -7,6 +7,8 @@ import 'core/theme/app_theme.dart';
 import 'features/auth/data/repositories/auth_repository.dart';
 import 'features/auth/presentation/providers/auth_provider.dart';
 import 'features/auth/presentation/screens/splash_screen.dart';
+import 'features/connections/data/repositories/connections_repository.dart';
+import 'features/connections/presentation/providers/connections_provider.dart';
 import 'features/contacts/data/repositories/contacts_repository.dart';
 import 'features/contacts/presentation/providers/contacts_provider.dart';
 import 'features/dashboard/data/repositories/dashboard_repository.dart';
@@ -23,6 +25,7 @@ class AixConnectApp extends StatelessWidget {
     this.dashboardProvider,
     this.scanCardProvider,
     this.contactsProvider,
+    this.connectionsProvider,
     this.mapProvider,
   });
 
@@ -30,6 +33,7 @@ class AixConnectApp extends StatelessWidget {
   final DashboardProvider? dashboardProvider;
   final ScanCardProvider? scanCardProvider;
   final ContactsProvider? contactsProvider;
+  final ConnectionsProvider? connectionsProvider;
   final MapProvider? mapProvider;
 
   @override
@@ -68,6 +72,13 @@ class AixConnectApp extends StatelessWidget {
               contactsProvider ??
               ContactsProvider(
                 repository: ContactsRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<ConnectionsProvider>(
+          create: (_) =>
+              connectionsProvider ??
+              ConnectionsProvider(
+                repository: ConnectionsRepository(apiClient: apiClient),
               ),
         ),
         ChangeNotifierProvider<MapProvider>(

@@ -9,6 +9,8 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
+import '../../../connections/presentation/providers/connections_provider.dart';
+import '../../../connections/presentation/screens/connections_page.dart';
 import '../../../contacts/presentation/screens/contacts_page.dart';
 import '../../../dashboard/presentation/screens/home_dashboard_page.dart';
 import '../../../map/presentation/providers/map_provider.dart';
@@ -70,7 +72,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   void _navigateToTab(int index) {
-    if (index < 0 || index > 4) return;
+    if (index < 0 || index > 5) return;
     setState(() {
       _currentIndex = index;
     });
@@ -84,6 +86,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   Future<void> _handleLogout() async {
+    context.read<ConnectionsProvider>().disconnectRealtime();
     final auth = context.read<AuthProvider>();
     await auth.logout();
     if (!mounted) return;
@@ -96,6 +99,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final receivedPending =
+        context.watch<ConnectionsProvider>().receivedPendingCount;
 
     final pages = <Widget>[
       HomeDashboardPage(
@@ -108,6 +113,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ),
       ScanCardPage(isActive: _currentIndex == 2),
       ContactsPage(onScanCardTap: () => _navigateToTab(2)),
+      ConnectionsPage(isActive: _currentIndex == 4),
       const ProfilePage(),
     ];
 
@@ -173,64 +179,98 @@ class _MainShellScreenState extends State<MainShellScreen> {
             top: BorderSide(color: AppColors.borderLight),
           ),
         ),
-        child: NavigationBar(
-          selectedIndex: _currentIndex,
-          onDestinationSelected: _navigateToTab,
-          backgroundColor: AppColors.surfaceWhite,
-          surfaceTintColor: Colors.transparent,
-          indicatorColor: AppColors.indigoPrimary.withValues(alpha: 0.14),
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined, color: AppColors.textSecondary),
-              selectedIcon: Icon(
-                Icons.home_rounded,
-                color: AppColors.indigoPrimary,
+        child: NavigationBarTheme(
+          data: NavigationBarThemeData(
+            labelTextStyle: WidgetStateProperty.resolveWith((states) {
+              final selected = states.contains(WidgetState.selected);
+              return TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected
+                    ? AppColors.indigoPrimary
+                    : AppColors.textSecondary,
+                overflow: TextOverflow.ellipsis,
+              );
+            }),
+          ),
+          child: NavigationBar(
+            selectedIndex: _currentIndex,
+            onDestinationSelected: _navigateToTab,
+            backgroundColor: AppColors.surfaceWhite,
+            surfaceTintColor: Colors.transparent,
+            indicatorColor: AppColors.indigoPrimary.withValues(alpha: 0.14),
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.home_outlined, color: AppColors.textSecondary),
+                selectedIcon: Icon(
+                  Icons.home_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                label: 'Home',
               ),
-              label: 'Home',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.map_outlined, color: AppColors.textSecondary),
-              selectedIcon: Icon(
-                Icons.map_rounded,
-                color: AppColors.indigoPrimary,
+              const NavigationDestination(
+                icon: Icon(Icons.map_outlined, color: AppColors.textSecondary),
+                selectedIcon: Icon(
+                  Icons.map_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                label: 'Map',
               ),
-              label: 'Map',
-            ),
-            NavigationDestination(
-              icon: Icon(
-                Icons.document_scanner_outlined,
-                color: AppColors.textSecondary,
+              const NavigationDestination(
+                icon: Icon(
+                  Icons.document_scanner_outlined,
+                  color: AppColors.textSecondary,
+                ),
+                selectedIcon: Icon(
+                  Icons.document_scanner_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                label: 'Scan Card',
               ),
-              selectedIcon: Icon(
-                Icons.document_scanner_rounded,
-                color: AppColors.indigoPrimary,
+              const NavigationDestination(
+                icon: Icon(
+                  Icons.contacts_outlined,
+                  color: AppColors.textSecondary,
+                ),
+                selectedIcon: Icon(
+                  Icons.contacts_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                label: 'Contacts',
               ),
-              label: 'Scan Card',
-            ),
-            NavigationDestination(
-              icon: Icon(
-                Icons.contacts_outlined,
-                color: AppColors.textSecondary,
+              NavigationDestination(
+                icon: Badge.count(
+                  count: receivedPending,
+                  isLabelVisible: receivedPending > 0,
+                  child: const Icon(
+                    Icons.people_outline_rounded,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                selectedIcon: Badge.count(
+                  count: receivedPending,
+                  isLabelVisible: receivedPending > 0,
+                  child: const Icon(
+                    Icons.people_rounded,
+                    color: AppColors.indigoPrimary,
+                  ),
+                ),
+                label: 'Connections',
               ),
-              selectedIcon: Icon(
-                Icons.contacts_rounded,
-                color: AppColors.indigoPrimary,
+              const NavigationDestination(
+                icon: Icon(
+                  Icons.person_outline_rounded,
+                  color: AppColors.textSecondary,
+                ),
+                selectedIcon: Icon(
+                  Icons.person_rounded,
+                  color: AppColors.indigoPrimary,
+                ),
+                label: 'Profile',
               ),
-              label: 'Contacts',
-            ),
-            NavigationDestination(
-              icon: Icon(
-                Icons.person_outline_rounded,
-                color: AppColors.textSecondary,
-              ),
-              selectedIcon: Icon(
-                Icons.person_rounded,
-                color: AppColors.indigoPrimary,
-              ),
-              label: 'Profile',
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

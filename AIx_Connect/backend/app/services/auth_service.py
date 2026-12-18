@@ -16,7 +16,12 @@ from app.core.security import (
     needs_rehash,
     verify_password,
 )
-from app.models.user import new_user_document, serialize_user_document
+from app.models.user import (
+    generate_username_candidate,
+    new_user_document,
+    normalize_username,
+    serialize_user_document,
+)
 from app.schemas.auth import (
     AuthTokenResponse,
     UserLoginRequest,
@@ -41,11 +46,33 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
+        requested_username = normalize_username(payload.username)
+        if payload.username.strip():
+            if len(requested_username) < 3:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Username must be at least 3 alphanumeric characters.",
+                )
+            dup_user = await self.users.find_one({"username": requested_username})
+            if dup_user is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This username is already taken.",
+                )
+            unique_username = requested_username
+        else:
+            unique_username = await self._allocate_unique_username(
+                generate_username_candidate(payload.full_name, payload.email)
+            )
+
         password_hash = hash_password(payload.password)
         user_doc = new_user_document(
             full_name=payload.full_name,
             email=payload.email,
             password_hash=password_hash,
+            username=unique_username,
+            headline=payload.headline,
+            company=payload.company,
         )
 
         try:
@@ -157,6 +184,15 @@ class AuthService:
             },
             upsert=True,
         )
+
+    async def _allocate_unique_username(self, base: str) -> str:
+        clean_base = normalize_username(base) or "user"
+        candidate = clean_base
+        suffix = 1
+        while await self.users.find_one({"username": candidate}, {"_id": 1}) is not None:
+            suffix += 1
+            candidate = f"{clean_base[:28]}_{suffix}"
+        return candidate
 
     @staticmethod
     def _build_token_response(user_data: Dict[str, Any]) -> AuthTokenResponse:

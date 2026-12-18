@@ -10,6 +10,9 @@ class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
+    username: str = Field(default="", max_length=40)
+    headline: str = Field(default="", max_length=120)
+    company: str = Field(default="", max_length=120)
 
     @field_validator("full_name")
     @classmethod
@@ -54,6 +57,10 @@ class UserResponse(BaseModel):
     id: str
     full_name: str
     email: EmailStr
+    username: str = ""
+    headline: str = ""
+    company: str = ""
+    avatar_url: str = ""
     is_active: bool
     created_at: datetime
     updated_at: datetime

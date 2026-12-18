@@ -8,6 +8,7 @@ import '../../../auth/data/models/user_model.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/forgot_password_screen.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../connections/presentation/providers/connections_provider.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -89,6 +90,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
     if (confirmed != true || !mounted) return;
 
+    try {
+      context.read<ConnectionsProvider>().disconnectRealtime();
+    } catch (_) {}
     await context.read<AuthProvider>().logout();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -421,6 +425,14 @@ class _AccountDetailsCard extends StatelessWidget {
             label: 'Full Name',
             value: user?.fullName ?? '—',
           ),
+          if ((user?.username ?? '').isNotEmpty) ...[
+            const Divider(height: 22, color: AppColors.borderLight),
+            _InfoRow(
+              icon: Icons.alternate_email_rounded,
+              label: 'Username',
+              value: '@${user!.username}',
+            ),
+          ],
           const Divider(height: 22, color: AppColors.borderLight),
           _InfoRow(
             icon: Icons.mail_outline_rounded,

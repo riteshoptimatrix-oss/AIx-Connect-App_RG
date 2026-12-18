@@ -8,6 +8,9 @@ import 'package:frontend/core/storage/secure_storage_service.dart';
 import 'package:frontend/features/auth/data/models/user_model.dart';
 import 'package:frontend/features/auth/data/repositories/auth_repository.dart';
 import 'package:frontend/features/auth/presentation/providers/auth_provider.dart';
+import 'package:frontend/features/connections/data/models/connection_models.dart';
+import 'package:frontend/features/connections/data/repositories/connections_repository.dart';
+import 'package:frontend/features/connections/presentation/providers/connections_provider.dart';
 import 'package:frontend/features/contacts/data/repositories/contacts_repository.dart';
 import 'package:frontend/features/contacts/presentation/providers/contacts_provider.dart';
 import 'package:frontend/features/contacts/presentation/screens/add_contact_page.dart';
@@ -290,6 +293,172 @@ class _TestMapRepository extends MapRepository {
   }
 }
 
+class _TestConnectionsRepository extends ConnectionsRepository {
+  _TestConnectionsRepository(SecureStorageService storage)
+      : super(apiClient: ApiClient(secureStorage: storage));
+
+  final List<PublicUserProfile> users = [
+    const PublicUserProfile(
+      id: 'user-b',
+      fullName: 'Bob Mehta',
+      username: 'bobm',
+      email: 'bob@example.com',
+      headline: 'Founder',
+      company: 'Mehta Industries',
+      relationshipStatus: 'NONE',
+    ),
+  ];
+  final List<ConnectionItemModel> accepted = [];
+  final List<ConnectionRequestModel> received = [];
+  final List<ConnectionRequestModel> sent = [];
+  final List<ChatMessageModel> messages = [];
+
+  @override
+  Future<DiscoverUsersResult> discoverUsers({
+    String query = '',
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final q = query.trim().toLowerCase();
+    final filtered = users.where((u) {
+      if (q.isEmpty) return true;
+      return u.fullName.toLowerCase().contains(q) ||
+          u.username.toLowerCase().contains(q) ||
+          u.email.toLowerCase().contains(q);
+    }).toList();
+    return DiscoverUsersResult(
+      items: filtered,
+      totalCount: filtered.length,
+      hasMore: false,
+    );
+  }
+
+  @override
+  Future<ConnectionsSummaryModel> fetchSummary() async {
+    return ConnectionsSummaryModel(
+      connectionsCount: accepted.length,
+      receivedPendingCount: received.length,
+      sentPendingCount: sent.length,
+    );
+  }
+
+  @override
+  Future<List<ConnectionItemModel>> fetchMyConnections({
+    String query = '',
+    int limit = 50,
+    int offset = 0,
+  }) async => List<ConnectionItemModel>.from(accepted);
+
+  @override
+  Future<List<ConnectionRequestModel>> fetchReceivedRequests({
+    int limit = 50,
+    int offset = 0,
+  }) async => List<ConnectionRequestModel>.from(received);
+
+  @override
+  Future<List<ConnectionRequestModel>> fetchSentRequests({
+    int limit = 50,
+    int offset = 0,
+  }) async => List<ConnectionRequestModel>.from(sent);
+
+  @override
+  Future<ConnectionRequestActionResult> sendRequest(String receiverId) async {
+    final targetIdx = users.indexWhere((u) => u.id == receiverId);
+    final target = users[targetIdx];
+    users[targetIdx] = target.copyWith(
+      relationshipStatus: 'PENDING_SENT',
+      requestId: 'req-001',
+    );
+    sent.add(
+      ConnectionRequestModel(
+        id: 'req-001',
+        senderId: 'user-123',
+        receiverId: receiverId,
+        status: 'PENDING',
+        createdAt: DateTime.utc(2026, 12, 18),
+        updatedAt: DateTime.utc(2026, 12, 18),
+        user: users[targetIdx],
+      ),
+    );
+    return ConnectionRequestActionResult(
+      message: 'Connection request sent.',
+      status: 'PENDING',
+      requestId: 'req-001',
+      user: users[targetIdx],
+    );
+  }
+
+  @override
+  Future<ConnectionRequestActionResult> acceptRequest(String requestId) async {
+    final idx = received.indexWhere((r) => r.id == requestId);
+    final req = received.removeAt(idx);
+    final connectedUser = req.user.copyWith(
+      relationshipStatus: 'CONNECTED',
+      connectionId: 'conn-001',
+    );
+    accepted.add(
+      ConnectionItemModel(
+        id: 'conn-001',
+        connectedAt: DateTime.utc(2026, 12, 18),
+        user: connectedUser,
+      ),
+    );
+    return ConnectionRequestActionResult(
+      message: 'Connection request accepted.',
+      status: 'ACCEPTED',
+      requestId: requestId,
+      connectionId: 'conn-001',
+      user: connectedUser,
+    );
+  }
+
+  @override
+  Future<ChatConversationModel> openConversationWith(String otherUserId) async {
+    final other = accepted.firstWhere((c) => c.user.id == otherUserId).user;
+    return ChatConversationModel(
+      id: 'conv-001',
+      participants: ['user-123', otherUserId],
+      otherUser: other,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+  }
+
+  @override
+  Future<ChatMessagesResult> fetchMessages(
+    String conversationId, {
+    int limit = 100,
+  }) async {
+    return ChatMessagesResult(
+      conversation: ChatConversationModel(
+        id: conversationId,
+        participants: const ['user-123', 'user-b'],
+        otherUser: accepted.first.user,
+        createdAt: DateTime.utc(2026, 12, 18),
+        updatedAt: DateTime.utc(2026, 12, 18),
+      ),
+      items: List<ChatMessageModel>.from(messages),
+    );
+  }
+
+  @override
+  Future<ChatMessageModel> sendMessage({
+    required String conversationId,
+    required String content,
+  }) async {
+    final msg = ChatMessageModel(
+      id: 'msg-${messages.length + 1}',
+      conversationId: conversationId,
+      senderId: 'user-123',
+      receiverId: 'user-b',
+      content: content,
+      createdAt: DateTime.utc(2026, 12, 18),
+    );
+    messages.add(msg);
+    return msg;
+  }
+}
+
 class _SilentTestTileProvider extends TileProvider {
   @override
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
@@ -357,6 +526,10 @@ void main() {
     );
     final contactsRepo = _TestContactsRepository(storage);
     final contactsProvider = ContactsProvider(repository: contactsRepo);
+    final connectionsProvider = ConnectionsProvider(
+      repository: _TestConnectionsRepository(storage),
+      enableRealtime: false,
+    );
     final scanCardProvider = ScanCardProvider(
       repository: _TestScanCardRepository(storage, contactsRepo),
     );
@@ -380,6 +553,9 @@ void main() {
           ),
           ChangeNotifierProvider<ContactsProvider>.value(
             value: contactsProvider,
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>.value(
+            value: connectionsProvider,
           ),
           ChangeNotifierProvider<MapProvider>.value(
             value: mapProvider,
@@ -494,6 +670,10 @@ void main() {
       );
       final contactsRepo = _TestContactsRepository(storage);
       final contactsProvider = ContactsProvider(repository: contactsRepo);
+      final connectionsProvider = ConnectionsProvider(
+        repository: _TestConnectionsRepository(storage),
+        enableRealtime: false,
+      );
       final scanCardProvider = ScanCardProvider(
         repository: _TestScanCardRepository(storage, contactsRepo),
       );
@@ -517,6 +697,9 @@ void main() {
             ),
             ChangeNotifierProvider<ContactsProvider>.value(
               value: contactsProvider,
+            ),
+            ChangeNotifierProvider<ConnectionsProvider>.value(
+              value: connectionsProvider,
             ),
             ChangeNotifierProvider<MapProvider>.value(
               value: mapProvider,
@@ -740,5 +923,135 @@ void main() {
     expect(find.text('.XLSX (Microsoft Excel)'), findsOneWidget);
     expect(find.text('Export Excel (.xlsx)'), findsOneWidget);
     expect(find.text('Export CSV (.csv)'), findsOneWidget);
+  });
+
+  testWidgets('Connections page supports discovery, connect, accept, and private chat',
+      (WidgetTester tester) async {
+    final storage = _InMemorySecureStorage();
+    final testUser = UserModel(
+      id: 'user-123',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@example.com',
+      username: 'riteshg',
+      isActive: true,
+      createdAt: DateTime.utc(2026, 12, 18),
+      updatedAt: DateTime.utc(2026, 12, 18),
+    );
+    final authProvider = AuthProvider(
+      authRepository: _TestAuthRepository(storage, restoredUser: testUser),
+    );
+    await authProvider.initializeSession();
+
+    final connRepo = _TestConnectionsRepository(storage);
+    final connProvider = ConnectionsProvider(
+      repository: connRepo,
+      enableRealtime: false,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+          ChangeNotifierProvider<DashboardProvider>(
+            create: (_) => DashboardProvider(
+              repository: _UnavailableDashboardRepository(storage),
+            ),
+          ),
+          ChangeNotifierProvider<ContactsProvider>(
+            create: (_) => ContactsProvider(repository: _TestContactsRepository(storage)),
+          ),
+          ChangeNotifierProvider<ScanCardProvider>(
+            create: (_) => ScanCardProvider(
+              repository: _TestScanCardRepository(
+                storage,
+                _TestContactsRepository(storage),
+              ),
+            ),
+          ),
+          ChangeNotifierProvider<ConnectionsProvider>.value(value: connProvider),
+          ChangeNotifierProvider<MapProvider>(
+            create: (_) => MapProvider(
+              repository: _TestMapRepository(storage),
+              locationFetcher: () async => const UserLocationOutcome(
+                status: UserLocationStatus.denied,
+                message: 'Denied',
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MainShellScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Connections'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connections'), findsWidgets);
+    expect(
+      find.text("You haven't connected with anyone yet. Start discovering people!"),
+      findsOneWidget,
+    );
+
+    // Search discovers Bob Mehta and sends a request -> Pending
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search people by name or username...'),
+      'bobm',
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bob Mehta'), findsOneWidget);
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connection request sent.'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+
+    // Dismiss snackbar before continuing
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Simulate incoming request received and accepted, then Message -> PrivateChatPage
+    connRepo.received.add(
+      ConnectionRequestModel(
+        id: 'req-in-1',
+        senderId: 'user-b',
+        receiverId: 'user-123',
+        status: 'PENDING',
+        createdAt: DateTime.utc(2026, 12, 18),
+        updatedAt: DateTime.utc(2026, 12, 18),
+        user: const PublicUserProfile(
+          id: 'user-b',
+          fullName: 'Bob Mehta',
+          username: 'bobm',
+          relationshipStatus: 'PENDING_RECEIVED',
+          requestId: 'req-in-1',
+        ),
+      ),
+    );
+    await connProvider.refreshAll(force: true);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Received Requests'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Accept'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('My Connections'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Message').first);
+    await tester.tap(find.text('Message').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Say hello to Bob Mehta!'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Write a message...'),
+      'Hello Bob!',
+    );
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello Bob!'), findsOneWidget);
   });
 }

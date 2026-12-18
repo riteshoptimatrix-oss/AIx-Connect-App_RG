@@ -2,9 +2,10 @@ from typing import Optional
 
 import certifi
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from pymongo import ASCENDING
+from pymongo import ASCENDING, DESCENDING
 
 from app.core.config import get_settings
+from app.models.user import generate_username_candidate, normalize_username
 
 
 class MongoDBManager:
@@ -33,6 +34,13 @@ class MongoDBManager:
             return
         users = self.db["users"]
         await users.create_index([("email", ASCENDING)], unique=True, name="uq_users_email")
+        await users.create_index(
+            [("username", ASCENDING)],
+            unique=True,
+            sparse=True,
+            name="uq_users_username",
+        )
+        await users.create_index([("full_name", ASCENDING)], name="idx_users_full_name")
 
         revoked_tokens = self.db["revoked_tokens"]
         await revoked_tokens.create_index(
@@ -72,6 +80,80 @@ class MongoDBManager:
         from app.services.location_migration import migrate_contacts_schema
 
         await migrate_contacts_schema(self.db)
+        await self._backfill_user_usernames()
+
+        connection_requests = self.db["connection_requests"]
+        await connection_requests.create_index(
+            [("sender_id", ASCENDING), ("receiver_id", ASCENDING)],
+            unique=True,
+            partialFilterExpression={"status": "PENDING"},
+            name="uq_conn_req_pending_pair",
+        )
+        await connection_requests.create_index(
+            [("receiver_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_conn_req_receiver",
+        )
+        await connection_requests.create_index(
+            [("sender_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_conn_req_sender",
+        )
+
+        connections = self.db["connections"]
+        await connections.create_index(
+            [("user_one_id", ASCENDING), ("user_two_id", ASCENDING)],
+            unique=True,
+            name="uq_connections_pair",
+        )
+        await connections.create_index([("user_one_id", ASCENDING)], name="idx_connections_user_one")
+        await connections.create_index([("user_two_id", ASCENDING)], name="idx_connections_user_two")
+
+        conversations = self.db["conversations"]
+        await conversations.create_index(
+            [("participant_one_id", ASCENDING), ("participant_two_id", ASCENDING)],
+            unique=True,
+            name="uq_conversations_pair",
+        )
+        await conversations.create_index(
+            [("participants", ASCENDING), ("updated_at", DESCENDING)],
+            name="idx_conversations_participants",
+        )
+
+        messages = self.db["messages"]
+        await messages.create_index(
+            [("conversation_id", ASCENDING), ("created_at", ASCENDING)],
+            name="idx_messages_conv_created",
+        )
+        await messages.create_index(
+            [("receiver_id", ASCENDING), ("read_at", ASCENDING)],
+            name="idx_messages_receiver_read",
+        )
+
+    async def _backfill_user_usernames(self) -> None:
+        if self.db is None:
+            return
+        users = self.db["users"]
+        cursor = users.find({"$or": [{"username": {"$exists": False}}, {"username": ""}]})
+        async for doc in cursor:
+            base = generate_username_candidate(
+                str(doc.get("full_name") or ""),
+                str(doc.get("email") or ""),
+            )
+            clean_base = normalize_username(base) or "user"
+            candidate = clean_base
+            suffix = 1
+            while (
+                await users.find_one(
+                    {"username": candidate, "_id": {"$ne": doc["_id"]}},
+                    {"_id": 1},
+                )
+                is not None
+            ):
+                suffix += 1
+                candidate = f"{clean_base[:28]}_{suffix}"
+            await users.update_one(
+                {"_id": doc["_id"]},
+                {"$set": {"username": candidate}},
+            )
 
     async def disconnect(self) -> None:
         """Close the MongoDB client connection."""
