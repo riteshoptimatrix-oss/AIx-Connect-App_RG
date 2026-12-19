@@ -33,6 +33,11 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:8080"
 
+    # Fixed Admin Bootstrap (configured via environment variables)
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
+    ADMIN_FULL_NAME: str = "AIx Connect Admin"
+
     # Optional Gemini AI Card Parser
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3-flash-preview"

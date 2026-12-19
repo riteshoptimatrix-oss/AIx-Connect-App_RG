@@ -1,0 +1,231 @@
+import 'dart:typed_data';
+
+import '../../../../core/network/api_client.dart';
+import '../models/admin_models.dart';
+
+class AdminRepository {
+  AdminRepository({required this.apiClient});
+
+  final ApiClient apiClient;
+
+  Future<AdminDashboardData> fetchDashboard() async {
+    final json = await apiClient.get('/admin/dashboard', requiresAuth: true);
+    return AdminDashboardData.fromJson(json);
+  }
+
+  Future<({List<AdminUserListItem> items, int totalCount})> fetchUsers({
+    String query = '',
+    String userType = '',
+    bool? isActive,
+  }) async {
+    final params = <String, String>{};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (userType.isNotEmpty && userType != 'all') {
+      params['user_type'] = userType;
+    }
+    if (isActive != null) params['is_active'] = isActive ? 'true' : 'false';
+    final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    final json = await apiClient.get('/admin/users$qs', requiresAuth: true);
+    final raw = json['items'];
+    return (
+      items: raw is List
+          ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(AdminUserListItem.fromJson)
+              .toList()
+          : const <AdminUserListItem>[],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<AdminUserListItem> updateUserStatus(
+    String userId, {
+    required bool isActive,
+  }) async {
+    final encoded = Uri.encodeComponent(userId);
+    final json = await apiClient.patch(
+      '/admin/users/$encoded/status',
+      body: {'is_active': isActive},
+      requiresAuth: true,
+    );
+    return AdminUserListItem.fromJson(json);
+  }
+
+  Future<AdminActivityLogsResult> fetchLogs({
+    String query = '',
+    String action = '',
+    String module = '',
+    String status = '',
+  }) async {
+    final params = <String, String>{};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (action.isNotEmpty && action != 'all') params['action'] = action;
+    if (module.isNotEmpty && module != 'all') params['module'] = module;
+    if (status.isNotEmpty && status != 'all') params['status'] = status;
+    final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    final json = await apiClient.get('/admin/logs$qs', requiresAuth: true);
+    return AdminActivityLogsResult.fromJson(json);
+  }
+
+  Future<Uint8List> exportLogsCsv({
+    String query = '',
+    String action = '',
+    String module = '',
+    String status = '',
+  }) async {
+    final params = <String, String>{};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (action.isNotEmpty && action != 'all') params['action'] = action;
+    if (module.isNotEmpty && module != 'all') params['module'] = module;
+    if (status.isNotEmpty && status != 'all') params['status'] = status;
+    final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    return apiClient.getBytes('/admin/logs/export$qs', requiresAuth: true);
+  }
+
+  Future<AdminContactsResult> fetchContacts({
+    String query = '',
+    bool? isScannedCard,
+  }) async {
+    final params = <String, String>{};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (isScannedCard != null) {
+      params['is_scanned_card'] = isScannedCard ? 'true' : 'false';
+    }
+    final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    final json = await apiClient.get('/admin/contacts$qs', requiresAuth: true);
+    return AdminContactsResult.fromJson(json);
+  }
+
+  Future<void> deleteContact(String contactId) async {
+    final encoded = Uri.encodeComponent(contactId);
+    await apiClient.delete('/admin/contacts/$encoded', requiresAuth: true);
+  }
+
+  Future<List<AdminCategoryItem>> fetchCategories() async {
+    final json = await apiClient.get('/admin/categories', requiresAuth: true);
+    final raw = json['items'];
+    return raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(AdminCategoryItem.fromJson)
+            .toList()
+        : const [];
+  }
+
+  Future<AdminCategoryItem> createCategory({
+    required String name,
+    List<String> keywords = const [],
+    int sortOrder = 50,
+    bool isEnabled = true,
+  }) async {
+    final json = await apiClient.post(
+      '/admin/categories',
+      body: {
+        'name': name.trim(),
+        'keywords': keywords,
+        'sort_order': sortOrder,
+        'is_enabled': isEnabled,
+      },
+      requiresAuth: true,
+    );
+    return AdminCategoryItem.fromJson(json);
+  }
+
+  Future<AdminCategoryItem> updateCategory(
+    String slug, {
+    String? name,
+    List<String>? keywords,
+    bool? isEnabled,
+  }) async {
+    final encoded = Uri.encodeComponent(slug);
+    final body = <String, dynamic>{};
+    if (name != null) body['name'] = name.trim();
+    if (keywords != null) body['keywords'] = keywords;
+    if (isEnabled != null) body['is_enabled'] = isEnabled;
+    final json = await apiClient.patch(
+      '/admin/categories/$encoded',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminCategoryItem.fromJson(json);
+  }
+
+  Future<void> deleteCategory(String slug) async {
+    final encoded = Uri.encodeComponent(slug);
+    await apiClient.delete('/admin/categories/$encoded', requiresAuth: true);
+  }
+
+  Future<AdminConnectionsMonitorData> fetchConnectionsMonitor() async {
+    final json = await apiClient.get('/admin/connections', requiresAuth: true);
+    return AdminConnectionsMonitorData.fromJson(json);
+  }
+
+  Future<AdminMediaResult> fetchMedia({
+    String query = '',
+    String mediaType = '',
+  }) async {
+    final params = <String, String>{};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (mediaType.isNotEmpty && mediaType != 'all') {
+      params['media_type'] = mediaType;
+    }
+    final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    final json = await apiClient.get('/admin/media$qs', requiresAuth: true);
+    return AdminMediaResult.fromJson(json);
+  }
+
+  Future<void> deleteMedia(String mediaId) async {
+    final encoded = Uri.encodeComponent(mediaId);
+    await apiClient.delete('/admin/media/$encoded', requiresAuth: true);
+  }
+
+  Future<int> sendBroadcast({
+    required String audience,
+    required String title,
+    required String body,
+    String? targetUserId,
+  }) async {
+    final json = await apiClient.post(
+      '/admin/notifications/broadcast',
+      body: {
+        'audience': audience,
+        'title': title.trim(),
+        'body': body.trim(),
+        if (targetUserId != null && targetUserId.isNotEmpty)
+          'target_user_id': targetUserId,
+      },
+      requiresAuth: true,
+    );
+    return (json['sent_count'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<AdminMessagesStatsData> fetchMessagesStats() async {
+    final json = await apiClient.get(
+      '/admin/messages/stats',
+      requiresAuth: true,
+    );
+    return AdminMessagesStatsData.fromJson(json);
+  }
+
+  Future<AdminSystemHealthData> fetchSystemHealth() async {
+    final json = await apiClient.get(
+      '/admin/system/health',
+      requiresAuth: true,
+    );
+    return AdminSystemHealthData.fromJson(json);
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await apiClient.post(
+      '/admin/settings/change-password',
+      body: {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+      requiresAuth: true,
+    );
+  }
+}

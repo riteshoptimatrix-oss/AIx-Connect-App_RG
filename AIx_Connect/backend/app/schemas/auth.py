@@ -206,6 +206,7 @@ class UserResponse(BaseModel):
     headline: str = ""
     company: str = ""
     avatar_url: str = ""
+    role: str = "user"
     user_type: Optional[str] = None
     business_profile_completed: bool = False
     business_profile: Optional[BusinessProfileData] = None

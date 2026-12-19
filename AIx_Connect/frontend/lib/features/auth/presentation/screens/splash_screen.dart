@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/constants/app_assets.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../admin/presentation/screens/admin_shell_screen.dart';
 import '../../../navigation/presentation/screens/main_shell_screen.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/brand_background.dart';
@@ -49,7 +50,9 @@ class _SplashScreenState extends State<SplashScreen>
     if (!mounted) return;
 
     final Widget nextScreen = authProvider.status == AuthStatus.authenticated
-        ? const MainShellScreen()
+        ? (authProvider.user?.isAdmin == true
+            ? const AdminShellScreen()
+            : const MainShellScreen())
         : const LoginScreen();
 
     Navigator.of(context).pushReplacement(

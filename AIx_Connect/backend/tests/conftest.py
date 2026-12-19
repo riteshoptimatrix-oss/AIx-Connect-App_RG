@@ -41,6 +41,7 @@ async def client() -> AsyncIterator[AsyncClient]:
             "company_media_files.files",
             "company_media_files.chunks",
             "network_discoveries",
+            "activity_logs",
         ):
             await db[col_name].delete_many({})
         transport = ASGITransport(app=manager.app)
@@ -59,5 +60,6 @@ async def client() -> AsyncIterator[AsyncClient]:
             "company_media_files.files",
             "company_media_files.chunks",
             "network_discoveries",
+            "activity_logs",
         ):
             await db[col_name].delete_many({})

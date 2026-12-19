@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../admin/presentation/screens/admin_shell_screen.dart';
 import '../../../navigation/presentation/screens/main_shell_screen.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/auth_brand_header.dart';
@@ -46,8 +47,11 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     if (success) {
+      final Widget target = authProvider.user?.isAdmin == true
+          ? const AdminShellScreen()
+          : const MainShellScreen();
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(builder: (_) => const MainShellScreen()),
+        MaterialPageRoute<void>(builder: (_) => target),
       );
     }
   }

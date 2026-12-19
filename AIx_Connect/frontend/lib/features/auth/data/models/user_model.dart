@@ -128,6 +128,7 @@ class UserModel {
     this.headline = '',
     this.company = '',
     this.avatarUrl = '',
+    this.role = 'user',
     this.userType,
     this.businessProfileCompleted = false,
     this.businessProfile,
@@ -143,12 +144,15 @@ class UserModel {
   final String headline;
   final String company;
   final String avatarUrl;
+  final String role;
   final String? userType;
   final bool businessProfileCompleted;
   final BusinessProfileModel? businessProfile;
   final bool isActive;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  bool get isAdmin => role == 'admin';
 
   bool get needsUserTypeSelection =>
       userType == null || userType!.trim().isEmpty;
@@ -180,6 +184,7 @@ class UserModel {
       headline: (json['headline'] ?? '').toString(),
       company: (json['company'] ?? '').toString(),
       avatarUrl: (json['avatar_url'] ?? '').toString(),
+      role: (json['role'] ?? 'user').toString().toLowerCase(),
       userType: normalizedType,
       businessProfileCompleted: completed,
       businessProfile: bp,
@@ -198,6 +203,7 @@ class UserModel {
       'headline': headline,
       'company': company,
       'avatar_url': avatarUrl,
+      'role': role,
       'user_type': userType,
       'business_profile_completed': businessProfileCompleted,
       'business_profile': businessProfile?.toJson(),

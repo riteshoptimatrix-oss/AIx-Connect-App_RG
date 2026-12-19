@@ -28,6 +28,7 @@ from app.schemas.auth import (
     UserRegisterRequest,
     UserResponse,
 )
+from app.services.activity_log_service import log_activity
 
 
 class AuthService:
@@ -85,6 +86,16 @@ class AuthService:
 
         user_doc["_id"] = result.inserted_id
         user_data = serialize_user_document(user_doc)
+        await log_activity(
+            self.db,
+            action="REGISTER",
+            module="auth",
+            status="success",
+            user_id=user_data["id"],
+            user_email=user_data["email"],
+            user_name=user_data["full_name"],
+            detail="New user account registered.",
+        )
         return self._build_token_response(user_data)
 
     async def authenticate_user(self, payload: UserLoginRequest) -> AuthTokenResponse:
@@ -92,6 +103,16 @@ class AuthService:
         if user_doc is None or not verify_password(
             payload.password, user_doc.get("password_hash", "")
         ):
+            await log_activity(
+                self.db,
+                action="LOGIN_FAILED",
+                module="auth",
+                status="failed",
+                user_id=str(user_doc["_id"]) if user_doc else None,
+                user_email=payload.email,
+                user_name=str(user_doc.get("full_name") or "") if user_doc else "",
+                detail="Invalid email or password attempt.",
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password.",
@@ -99,6 +120,16 @@ class AuthService:
             )
 
         if not user_doc.get("is_active", True):
+            await log_activity(
+                self.db,
+                action="LOGIN_BLOCKED",
+                module="auth",
+                status="failed",
+                user_id=str(user_doc["_id"]),
+                user_email=str(user_doc.get("email") or ""),
+                user_name=str(user_doc.get("full_name") or ""),
+                detail="Blocked/deactivated user attempted login.",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="This account has been deactivated.",
@@ -116,6 +147,16 @@ class AuthService:
             )
 
         user_data = serialize_user_document(user_doc)
+        await log_activity(
+            self.db,
+            action="LOGIN_SUCCESS",
+            module="auth",
+            status="success",
+            user_id=user_data["id"],
+            user_email=user_data["email"],
+            user_name=user_data["full_name"],
+            detail=f"Signed in ({user_data.get('role', 'user')}).",
+        )
         return self._build_token_response(user_data)
 
     async def verify_token_and_get_user(
@@ -184,6 +225,16 @@ class AuthService:
             },
             upsert=True,
         )
+        sub = token_payload.get("sub")
+        if sub:
+            await log_activity(
+                self.db,
+                action="LOGOUT",
+                module="auth",
+                status="success",
+                user_id=str(sub),
+                detail="User signed out.",
+            )
 
     async def _allocate_unique_username(self, base: str) -> str:
         clean_base = normalize_username(base) or "user"

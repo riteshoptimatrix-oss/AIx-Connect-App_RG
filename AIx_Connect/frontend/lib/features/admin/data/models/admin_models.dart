@@ -1,0 +1,614 @@
+class AdminTopSearchItem {
+  const AdminTopSearchItem({required this.query, required this.count});
+
+  final String query;
+  final int count;
+
+  factory AdminTopSearchItem.fromJson(Map<String, dynamic> json) {
+    return AdminTopSearchItem(
+      query: (json['query'] ?? '').toString(),
+      count: (json['count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdminRecentUserItem {
+  const AdminRecentUserItem({
+    required this.id,
+    required this.fullName,
+    required this.email,
+    this.username = '',
+    this.role = 'user',
+    this.userType,
+    this.isActive = true,
+    this.businessProfileCompleted = false,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String fullName;
+  final String email;
+  final String username;
+  final String role;
+  final String? userType;
+  final bool isActive;
+  final bool businessProfileCompleted;
+  final DateTime createdAt;
+
+  factory AdminRecentUserItem.fromJson(Map<String, dynamic> json) {
+    return AdminRecentUserItem(
+      id: (json['id'] ?? '').toString(),
+      fullName: (json['full_name'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      role: (json['role'] ?? 'user').toString(),
+      userType: json['user_type']?.toString(),
+      isActive: json['is_active'] as bool? ?? true,
+      businessProfileCompleted:
+          json['business_profile_completed'] as bool? ?? false,
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminDashboardData {
+  const AdminDashboardData({
+    this.totalUsers = 0,
+    this.activeUsers = 0,
+    this.blockedUsers = 0,
+    this.explorersCount = 0,
+    this.businessOwnersCount = 0,
+    this.completedBusinessProfiles = 0,
+    this.newUsers7d = 0,
+    this.totalContacts = 0,
+    this.scannedCardsCount = 0,
+    this.manualContactsCount = 0,
+    this.geocodedContactsCount = 0,
+    this.totalConnections = 0,
+    this.pendingRequestsCount = 0,
+    this.totalConversations = 0,
+    this.totalMessages = 0,
+    this.totalNotifications = 0,
+    this.totalMediaFiles = 0,
+    this.totalMediaBytes = 0,
+    this.totalLogs = 0,
+    this.recentUsers = const [],
+    this.topSearches = const [],
+  });
+
+  final int totalUsers;
+  final int activeUsers;
+  final int blockedUsers;
+  final int explorersCount;
+  final int businessOwnersCount;
+  final int completedBusinessProfiles;
+  final int newUsers7d;
+  final int totalContacts;
+  final int scannedCardsCount;
+  final int manualContactsCount;
+  final int geocodedContactsCount;
+  final int totalConnections;
+  final int pendingRequestsCount;
+  final int totalConversations;
+  final int totalMessages;
+  final int totalNotifications;
+  final int totalMediaFiles;
+  final int totalMediaBytes;
+  final int totalLogs;
+  final List<AdminRecentUserItem> recentUsers;
+  final List<AdminTopSearchItem> topSearches;
+
+  String get formattedMediaSize => formatBytes(totalMediaBytes);
+
+  factory AdminDashboardData.fromJson(Map<String, dynamic> json) {
+    final rawUsers = json['recent_users'];
+    final rawSearches = json['top_searches'];
+    return AdminDashboardData(
+      totalUsers: (json['total_users'] as num?)?.toInt() ?? 0,
+      activeUsers: (json['active_users'] as num?)?.toInt() ?? 0,
+      blockedUsers: (json['blocked_users'] as num?)?.toInt() ?? 0,
+      explorersCount: (json['explorers_count'] as num?)?.toInt() ?? 0,
+      businessOwnersCount:
+          (json['business_owners_count'] as num?)?.toInt() ?? 0,
+      completedBusinessProfiles:
+          (json['completed_business_profiles'] as num?)?.toInt() ?? 0,
+      newUsers7d: (json['new_users_7d'] as num?)?.toInt() ?? 0,
+      totalContacts: (json['total_contacts'] as num?)?.toInt() ?? 0,
+      scannedCardsCount: (json['scanned_cards_count'] as num?)?.toInt() ?? 0,
+      manualContactsCount:
+          (json['manual_contacts_count'] as num?)?.toInt() ?? 0,
+      geocodedContactsCount:
+          (json['geocoded_contacts_count'] as num?)?.toInt() ?? 0,
+      totalConnections: (json['total_connections'] as num?)?.toInt() ?? 0,
+      pendingRequestsCount:
+          (json['pending_requests_count'] as num?)?.toInt() ?? 0,
+      totalConversations: (json['total_conversations'] as num?)?.toInt() ?? 0,
+      totalMessages: (json['total_messages'] as num?)?.toInt() ?? 0,
+      totalNotifications: (json['total_notifications'] as num?)?.toInt() ?? 0,
+      totalMediaFiles: (json['total_media_files'] as num?)?.toInt() ?? 0,
+      totalMediaBytes: (json['total_media_bytes'] as num?)?.toInt() ?? 0,
+      totalLogs: (json['total_logs'] as num?)?.toInt() ?? 0,
+      recentUsers: rawUsers is List
+          ? rawUsers
+              .whereType<Map<String, dynamic>>()
+              .map(AdminRecentUserItem.fromJson)
+              .toList()
+          : const [],
+      topSearches: rawSearches is List
+          ? rawSearches
+              .whereType<Map<String, dynamic>>()
+              .map(AdminTopSearchItem.fromJson)
+              .toList()
+          : const [],
+    );
+  }
+}
+
+class AdminUserListItem {
+  const AdminUserListItem({
+    required this.id,
+    required this.fullName,
+    required this.email,
+    this.username = '',
+    this.headline = '',
+    this.company = '',
+    this.role = 'user',
+    this.userType,
+    this.businessProfileCompleted = false,
+    this.businessName = '',
+    this.isActive = true,
+    this.contactsCount = 0,
+    this.connectionsCount = 0,
+    this.mediaCount = 0,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String fullName;
+  final String email;
+  final String username;
+  final String headline;
+  final String company;
+  final String role;
+  final String? userType;
+  final bool businessProfileCompleted;
+  final String businessName;
+  final bool isActive;
+  final int contactsCount;
+  final int connectionsCount;
+  final int mediaCount;
+  final DateTime createdAt;
+
+  AdminUserListItem copyWith({bool? isActive}) {
+    return AdminUserListItem(
+      id: id,
+      fullName: fullName,
+      email: email,
+      username: username,
+      headline: headline,
+      company: company,
+      role: role,
+      userType: userType,
+      businessProfileCompleted: businessProfileCompleted,
+      businessName: businessName,
+      isActive: isActive ?? this.isActive,
+      contactsCount: contactsCount,
+      connectionsCount: connectionsCount,
+      mediaCount: mediaCount,
+      createdAt: createdAt,
+    );
+  }
+
+  factory AdminUserListItem.fromJson(Map<String, dynamic> json) {
+    return AdminUserListItem(
+      id: (json['id'] ?? '').toString(),
+      fullName: (json['full_name'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      headline: (json['headline'] ?? '').toString(),
+      company: (json['company'] ?? '').toString(),
+      role: (json['role'] ?? 'user').toString(),
+      userType: json['user_type']?.toString(),
+      businessProfileCompleted:
+          json['business_profile_completed'] as bool? ?? false,
+      businessName: (json['business_name'] ?? '').toString(),
+      isActive: json['is_active'] as bool? ?? true,
+      contactsCount: (json['contacts_count'] as num?)?.toInt() ?? 0,
+      connectionsCount: (json['connections_count'] as num?)?.toInt() ?? 0,
+      mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminActivityLogItem {
+  const AdminActivityLogItem({
+    required this.id,
+    this.userId,
+    this.userEmail = '',
+    this.userName = '',
+    required this.action,
+    required this.module,
+    this.status = 'success',
+    this.detail = '',
+    this.ipAddress = '',
+    required this.createdAt,
+  });
+
+  final String id;
+  final String? userId;
+  final String userEmail;
+  final String userName;
+  final String action;
+  final String module;
+  final String status;
+  final String detail;
+  final String ipAddress;
+  final DateTime createdAt;
+
+  factory AdminActivityLogItem.fromJson(Map<String, dynamic> json) {
+    return AdminActivityLogItem(
+      id: (json['id'] ?? '').toString(),
+      userId: json['user_id']?.toString(),
+      userEmail: (json['user_email'] ?? '').toString(),
+      userName: (json['user_name'] ?? '').toString(),
+      action: (json['action'] ?? '').toString(),
+      module: (json['module'] ?? '').toString(),
+      status: (json['status'] ?? 'success').toString(),
+      detail: (json['detail'] ?? '').toString(),
+      ipAddress: (json['ip_address'] ?? '').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminActivityLogsResult {
+  const AdminActivityLogsResult({
+    this.items = const [],
+    this.totalCount = 0,
+    this.availableActions = const [],
+    this.availableModules = const [],
+  });
+
+  final List<AdminActivityLogItem> items;
+  final int totalCount;
+  final List<String> availableActions;
+  final List<String> availableModules;
+
+  factory AdminActivityLogsResult.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final rawActions = json['available_actions'];
+    final rawModules = json['available_modules'];
+    return AdminActivityLogsResult(
+      items: rawItems is List
+          ? rawItems
+              .whereType<Map<String, dynamic>>()
+              .map(AdminActivityLogItem.fromJson)
+              .toList()
+          : const [],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+      availableActions: rawActions is List
+          ? rawActions.map((e) => e.toString()).toList()
+          : const [],
+      availableModules: rawModules is List
+          ? rawModules.map((e) => e.toString()).toList()
+          : const [],
+    );
+  }
+}
+
+class AdminContactItem {
+  const AdminContactItem({
+    required this.id,
+    required this.userId,
+    this.ownerName = '',
+    this.ownerEmail = '',
+    required this.fullName,
+    this.company = '',
+    this.phoneNumbers = const [],
+    this.email = '',
+    this.area = '',
+    this.plotNo = '',
+    this.isScannedCard = false,
+    this.hasCoordinates = false,
+    this.mapUrl = '',
+    required this.createdAt,
+  });
+
+  final String id;
+  final String userId;
+  final String ownerName;
+  final String ownerEmail;
+  final String fullName;
+  final String company;
+  final List<String> phoneNumbers;
+  final String email;
+  final String area;
+  final String plotNo;
+  final bool isScannedCard;
+  final bool hasCoordinates;
+  final String mapUrl;
+  final DateTime createdAt;
+
+  factory AdminContactItem.fromJson(Map<String, dynamic> json) {
+    final rawPhones = json['phone_numbers'];
+    return AdminContactItem(
+      id: (json['id'] ?? '').toString(),
+      userId: (json['user_id'] ?? '').toString(),
+      ownerName: (json['owner_name'] ?? '').toString(),
+      ownerEmail: (json['owner_email'] ?? '').toString(),
+      fullName: (json['full_name'] ?? '').toString(),
+      company: (json['company'] ?? '').toString(),
+      phoneNumbers: rawPhones is List
+          ? rawPhones.map((e) => e.toString()).toList()
+          : const [],
+      email: (json['email'] ?? '').toString(),
+      area: (json['area'] ?? '').toString(),
+      plotNo: (json['plot_no'] ?? '').toString(),
+      isScannedCard: json['is_scanned_card'] as bool? ?? false,
+      hasCoordinates: json['has_coordinates'] as bool? ?? false,
+      mapUrl: (json['map_url'] ?? '').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminContactsResult {
+  const AdminContactsResult({
+    this.items = const [],
+    this.totalCount = 0,
+    this.scannedCount = 0,
+    this.manualCount = 0,
+    this.geocodedCount = 0,
+  });
+
+  final List<AdminContactItem> items;
+  final int totalCount;
+  final int scannedCount;
+  final int manualCount;
+  final int geocodedCount;
+
+  factory AdminContactsResult.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return AdminContactsResult(
+      items: rawItems is List
+          ? rawItems
+              .whereType<Map<String, dynamic>>()
+              .map(AdminContactItem.fromJson)
+              .toList()
+          : const [],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+      scannedCount: (json['scanned_count'] as num?)?.toInt() ?? 0,
+      manualCount: (json['manual_count'] as num?)?.toInt() ?? 0,
+      geocodedCount: (json['geocoded_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdminCategoryItem {
+  const AdminCategoryItem({
+    required this.slug,
+    required this.name,
+    this.keywords = const [],
+    this.sortOrder = 0,
+    this.isEnabled = true,
+  });
+
+  final String slug;
+  final String name;
+  final List<String> keywords;
+  final int sortOrder;
+  final bool isEnabled;
+
+  factory AdminCategoryItem.fromJson(Map<String, dynamic> json) {
+    final rawKw = json['keywords'];
+    return AdminCategoryItem(
+      slug: (json['slug'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      keywords: rawKw is List ? rawKw.map((e) => e.toString()).toList() : const [],
+      sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
+      isEnabled: json['is_enabled'] as bool? ?? true,
+    );
+  }
+}
+
+class AdminConnectionsMonitorData {
+  const AdminConnectionsMonitorData({
+    this.totalConnections = 0,
+    this.pendingRequests = 0,
+    this.acceptedRequests = 0,
+    this.rejectedRequests = 0,
+    this.cancelledRequests = 0,
+    this.topSearches = const [],
+  });
+
+  final int totalConnections;
+  final int pendingRequests;
+  final int acceptedRequests;
+  final int rejectedRequests;
+  final int cancelledRequests;
+  final List<AdminTopSearchItem> topSearches;
+
+  factory AdminConnectionsMonitorData.fromJson(Map<String, dynamic> json) {
+    final rawSearches = json['top_searches'];
+    return AdminConnectionsMonitorData(
+      totalConnections: (json['total_connections'] as num?)?.toInt() ?? 0,
+      pendingRequests: (json['pending_requests'] as num?)?.toInt() ?? 0,
+      acceptedRequests: (json['accepted_requests'] as num?)?.toInt() ?? 0,
+      rejectedRequests: (json['rejected_requests'] as num?)?.toInt() ?? 0,
+      cancelledRequests: (json['cancelled_requests'] as num?)?.toInt() ?? 0,
+      topSearches: rawSearches is List
+          ? rawSearches
+              .whereType<Map<String, dynamic>>()
+              .map(AdminTopSearchItem.fromJson)
+              .toList()
+          : const [],
+    );
+  }
+}
+
+class AdminMediaItem {
+  const AdminMediaItem({
+    required this.id,
+    required this.ownerUserId,
+    this.ownerName = '',
+    this.ownerEmail = '',
+    required this.title,
+    required this.mediaType,
+    required this.filename,
+    required this.contentType,
+    required this.fileSize,
+    this.visibility = 'network',
+    required this.downloadPath,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String ownerUserId;
+  final String ownerName;
+  final String ownerEmail;
+  final String title;
+  final String mediaType;
+  final String filename;
+  final String contentType;
+  final int fileSize;
+  final String visibility;
+  final String downloadPath;
+  final DateTime createdAt;
+
+  String get formattedSize => formatBytes(fileSize);
+
+  factory AdminMediaItem.fromJson(Map<String, dynamic> json) {
+    return AdminMediaItem(
+      id: (json['id'] ?? '').toString(),
+      ownerUserId: (json['owner_user_id'] ?? '').toString(),
+      ownerName: (json['owner_name'] ?? '').toString(),
+      ownerEmail: (json['owner_email'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      mediaType: (json['media_type'] ?? 'other').toString(),
+      filename: (json['filename'] ?? 'file').toString(),
+      contentType:
+          (json['content_type'] ?? 'application/octet-stream').toString(),
+      fileSize: (json['file_size'] as num?)?.toInt() ?? 0,
+      visibility: (json['visibility'] ?? 'network').toString(),
+      downloadPath: (json['download_path'] ?? '').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminMediaResult {
+  const AdminMediaResult({
+    this.items = const [],
+    this.totalCount = 0,
+    this.totalBytes = 0,
+    this.countsByType = const {},
+  });
+
+  final List<AdminMediaItem> items;
+  final int totalCount;
+  final int totalBytes;
+  final Map<String, int> countsByType;
+
+  String get formattedTotalSize => formatBytes(totalBytes);
+
+  factory AdminMediaResult.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final rawCounts = json['counts_by_type'];
+    return AdminMediaResult(
+      items: rawItems is List
+          ? rawItems
+              .whereType<Map<String, dynamic>>()
+              .map(AdminMediaItem.fromJson)
+              .toList()
+          : const [],
+      totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+      totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+      countsByType: rawCounts is Map
+          ? rawCounts.map(
+              (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+            )
+          : const {},
+    );
+  }
+}
+
+class AdminMessagesStatsData {
+  const AdminMessagesStatsData({
+    this.totalConversations = 0,
+    this.totalMessages = 0,
+    this.messagesLast24h = 0,
+    this.messagesLast7d = 0,
+    this.activeParticipants7d = 0,
+    this.note = '',
+  });
+
+  final int totalConversations;
+  final int totalMessages;
+  final int messagesLast24h;
+  final int messagesLast7d;
+  final int activeParticipants7d;
+  final String note;
+
+  factory AdminMessagesStatsData.fromJson(Map<String, dynamic> json) {
+    return AdminMessagesStatsData(
+      totalConversations: (json['total_conversations'] as num?)?.toInt() ?? 0,
+      totalMessages: (json['total_messages'] as num?)?.toInt() ?? 0,
+      messagesLast24h: (json['messages_last_24h'] as num?)?.toInt() ?? 0,
+      messagesLast7d: (json['messages_last_7d'] as num?)?.toInt() ?? 0,
+      activeParticipants7d:
+          (json['active_participants_7d'] as num?)?.toInt() ?? 0,
+      note: (json['note'] ?? '').toString(),
+    );
+  }
+}
+
+class AdminSystemHealthData {
+  const AdminSystemHealthData({
+    this.databaseStatus = 'unknown',
+    this.environment = '',
+    this.appVersion = '',
+    this.collectionCounts = const {},
+    this.services = const {},
+  });
+
+  final String databaseStatus;
+  final String environment;
+  final String appVersion;
+  final Map<String, int> collectionCounts;
+  final Map<String, bool> services;
+
+  factory AdminSystemHealthData.fromJson(Map<String, dynamic> json) {
+    final rawCols = json['collection_counts'];
+    final rawSvcs = json['services'];
+    return AdminSystemHealthData(
+      databaseStatus: (json['database_status'] ?? 'unknown').toString(),
+      environment: (json['environment'] ?? '').toString(),
+      appVersion: (json['app_version'] ?? '').toString(),
+      collectionCounts: rawCols is Map
+          ? rawCols.map(
+              (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+            )
+          : const {},
+      services: rawSvcs is Map
+          ? rawSvcs.map((k, v) => MapEntry(k.toString(), v == true))
+          : const {},
+    );
+  }
+}
+
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+}

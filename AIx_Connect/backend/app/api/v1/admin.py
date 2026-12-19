@@ -1,0 +1,288 @@
+from typing import Any, Dict, Optional, Tuple
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.api.v1.auth import get_current_session
+from app.database.mongodb import get_database
+from app.models.user import ROLE_ADMIN
+from app.schemas.admin import (
+    AdminActivityLogsResponse,
+    AdminBroadcastRequest,
+    AdminBroadcastResponse,
+    AdminCategoriesResponse,
+    AdminCategoryCreateRequest,
+    AdminCategoryItem,
+    AdminCategoryUpdateRequest,
+    AdminChangePasswordRequest,
+    AdminConnectionsMonitorResponse,
+    AdminContactsResponse,
+    AdminDashboardResponse,
+    AdminMediaResponse,
+    AdminMessagesStatsResponse,
+    AdminSystemHealthResponse,
+    AdminUserDetailResponse,
+    AdminUserListItem,
+    AdminUsersListResponse,
+    AdminUserStatusUpdateRequest,
+)
+from app.schemas.auth import MessageResponse, UserResponse
+from app.services.admin_service import AdminService
+
+router = APIRouter(prefix="/admin", tags=["Admin"])
+
+
+def require_admin(
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+) -> UserResponse:
+    user, _ = session
+    if user.role != ROLE_ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required.",
+        )
+    return user
+
+
+def _svc(db: AsyncIOMotorDatabase) -> AdminService:
+    return AdminService(db)
+
+
+@router.get("/dashboard", response_model=AdminDashboardResponse)
+async def admin_dashboard(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminDashboardResponse:
+    return await _svc(db).get_dashboard()
+
+
+@router.get("/users", response_model=AdminUsersListResponse)
+async def admin_list_users(
+    q: str = Query(default=""),
+    user_type: str = Query(default=""),
+    is_active: Optional[bool] = Query(default=None),
+    role: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUsersListResponse:
+    return await _svc(db).list_users(
+        q=q,
+        user_type=user_type,
+        is_active=is_active,
+        role=role,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/users/{user_id}", response_model=AdminUserDetailResponse)
+async def admin_user_detail(
+    user_id: str,
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUserDetailResponse:
+    return await _svc(db).get_user_detail(user_id)
+
+
+@router.patch("/users/{user_id}/status", response_model=AdminUserListItem)
+async def admin_update_user_status(
+    user_id: str,
+    payload: AdminUserStatusUpdateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUserListItem:
+    return await _svc(db).update_user_status(
+        target_user_id=user_id,
+        is_active=payload.is_active,
+        admin=admin,
+    )
+
+
+@router.get("/logs", response_model=AdminActivityLogsResponse)
+async def admin_list_logs(
+    q: str = Query(default=""),
+    user_id: str = Query(default=""),
+    action: str = Query(default=""),
+    module: str = Query(default=""),
+    status_filter: str = Query(default="", alias="status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminActivityLogsResponse:
+    return await _svc(db).list_logs(
+        q=q,
+        user_id=user_id,
+        action=action,
+        module=module,
+        log_status=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/logs/export")
+async def admin_export_logs_csv(
+    q: str = Query(default=""),
+    user_id: str = Query(default=""),
+    action: str = Query(default=""),
+    module: str = Query(default=""),
+    status_filter: str = Query(default="", alias="status"),
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> Response:
+    csv_text = await _svc(db).export_logs_csv(
+        q=q,
+        user_id=user_id,
+        action=action,
+        module=module,
+        log_status=status_filter,
+    )
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="aix_connect_user_logs.csv"'},
+    )
+
+
+@router.get("/contacts", response_model=AdminContactsResponse)
+async def admin_list_contacts(
+    q: str = Query(default=""),
+    is_scanned_card: Optional[bool] = Query(default=None),
+    geocoded: Optional[bool] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminContactsResponse:
+    return await _svc(db).list_contacts(
+        q=q,
+        is_scanned_card=is_scanned_card,
+        geocoded=geocoded,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.delete("/contacts/{contact_id}", response_model=MessageResponse)
+async def admin_delete_contact(
+    contact_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> MessageResponse:
+    await _svc(db).delete_contact(contact_id, admin)
+    return MessageResponse(message="Contact deleted.")
+
+
+@router.get("/categories", response_model=AdminCategoriesResponse)
+async def admin_list_categories(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminCategoriesResponse:
+    return await _svc(db).list_categories()
+
+
+@router.post(
+    "/categories",
+    response_model=AdminCategoryItem,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_create_category(
+    payload: AdminCategoryCreateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminCategoryItem:
+    return await _svc(db).create_category(payload, admin)
+
+
+@router.patch("/categories/{slug}", response_model=AdminCategoryItem)
+async def admin_update_category(
+    slug: str,
+    payload: AdminCategoryUpdateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminCategoryItem:
+    return await _svc(db).update_category(slug, payload, admin)
+
+
+@router.delete("/categories/{slug}", response_model=MessageResponse)
+async def admin_delete_category(
+    slug: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> MessageResponse:
+    await _svc(db).delete_category(slug, admin)
+    return MessageResponse(message="Category deleted.")
+
+
+@router.get("/connections", response_model=AdminConnectionsMonitorResponse)
+async def admin_connections_monitor(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminConnectionsMonitorResponse:
+    return await _svc(db).get_connections_monitor()
+
+
+@router.get("/media", response_model=AdminMediaResponse)
+async def admin_list_media(
+    q: str = Query(default=""),
+    media_type: str = Query(default=""),
+    visibility: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=200),
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminMediaResponse:
+    return await _svc(db).list_media(
+        q=q,
+        media_type=media_type,
+        visibility=visibility,
+        limit=limit,
+    )
+
+
+@router.delete("/media/{media_id}", response_model=MessageResponse)
+async def admin_delete_media(
+    media_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> MessageResponse:
+    await _svc(db).delete_media(media_id, admin)
+    return MessageResponse(message="Media file deleted.")
+
+
+@router.post("/notifications/broadcast", response_model=AdminBroadcastResponse)
+async def admin_broadcast_notification(
+    payload: AdminBroadcastRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminBroadcastResponse:
+    return await _svc(db).broadcast_notification(payload, admin)
+
+
+@router.get("/messages/stats", response_model=AdminMessagesStatsResponse)
+async def admin_messages_stats(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminMessagesStatsResponse:
+    return await _svc(db).get_messages_stats()
+
+
+@router.get("/system/health", response_model=AdminSystemHealthResponse)
+async def admin_system_health(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminSystemHealthResponse:
+    return await _svc(db).get_system_health()
+
+
+@router.post("/settings/change-password", response_model=MessageResponse)
+async def admin_change_password(
+    payload: AdminChangePasswordRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> MessageResponse:
+    await _svc(db).change_password(payload, admin)
+    return MessageResponse(message="Admin password updated successfully.")

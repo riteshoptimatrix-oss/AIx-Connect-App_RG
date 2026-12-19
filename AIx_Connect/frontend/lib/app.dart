@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'core/network/api_client.dart';
 import 'core/storage/secure_storage_service.dart';
 import 'core/theme/app_theme.dart';
+import 'features/admin/data/repositories/admin_repository.dart';
+import 'features/admin/presentation/providers/admin_provider.dart';
 import 'features/auth/data/repositories/auth_repository.dart';
 import 'features/auth/presentation/providers/auth_provider.dart';
 import 'features/auth/presentation/screens/splash_screen.dart';
@@ -30,6 +32,7 @@ class AixConnectApp extends StatelessWidget {
     this.connectionsProvider,
     this.mapProvider,
     this.companyMediaProvider,
+    this.adminProvider,
   });
 
   final AuthProvider? authProvider;
@@ -39,6 +42,7 @@ class AixConnectApp extends StatelessWidget {
   final ConnectionsProvider? connectionsProvider;
   final MapProvider? mapProvider;
   final CompanyMediaProvider? companyMediaProvider;
+  final AdminProvider? adminProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +101,13 @@ class AixConnectApp extends StatelessWidget {
               companyMediaProvider ??
               CompanyMediaProvider(
                 repository: CompanyMediaRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<AdminProvider>(
+          create: (_) =>
+              adminProvider ??
+              AdminProvider(
+                repository: AdminRepository(apiClient: apiClient),
               ),
         ),
       ],

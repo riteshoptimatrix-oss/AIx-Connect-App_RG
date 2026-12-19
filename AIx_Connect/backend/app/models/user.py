@@ -8,6 +8,10 @@ USER_TYPE_EXPLORER = "explorer"
 USER_TYPE_BUSINESS_OWNER = "business_owner"
 VALID_USER_TYPES = {USER_TYPE_EXPLORER, USER_TYPE_BUSINESS_OWNER}
 
+ROLE_USER = "user"
+ROLE_ADMIN = "admin"
+VALID_ROLES = {ROLE_USER, ROLE_ADMIN}
+
 
 def normalize_username(raw: str) -> str:
     """Normalize a username slug to lowercase alphanumeric/underscore/dot."""
@@ -39,12 +43,14 @@ def new_user_document(
     user_type: Optional[str] = None,
     business_profile_completed: bool = False,
     business_profile: Optional[Dict[str, Any]] = None,
+    role: str = ROLE_USER,
 ) -> Dict[str, Any]:
     """Construct a MongoDB document for a newly registered user."""
     now = datetime.now(timezone.utc)
     resolved_username = normalize_username(username) or generate_username_candidate(
         full_name, email
     )
+    resolved_role = role if role in VALID_ROLES else ROLE_USER
     return {
         "full_name": full_name.strip(),
         "email": email.strip().lower(),
@@ -52,6 +58,7 @@ def new_user_document(
         "headline": headline.strip(),
         "company": company.strip(),
         "avatar_url": avatar_url.strip(),
+        "role": resolved_role,
         "user_type": user_type,
         "business_profile_completed": bool(business_profile_completed),
         "business_profile": business_profile,
@@ -114,6 +121,12 @@ def serialize_user_document(doc: Dict[str, Any]) -> Dict[str, Any]:
     )
     business_profile = serialize_business_profile(doc.get("business_profile"))
     completed = bool(doc.get("business_profile_completed", False)) and business_profile is not None
+    raw_role = doc.get("role")
+    role = (
+        str(raw_role).strip().lower()
+        if isinstance(raw_role, str) and raw_role.strip().lower() in VALID_ROLES
+        else ROLE_USER
+    )
     return {
         "id": str(user_id) if isinstance(user_id, ObjectId) else str(user_id),
         "full_name": doc["full_name"],
@@ -122,6 +135,7 @@ def serialize_user_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         "headline": str(doc.get("headline") or ""),
         "company": str(doc.get("company") or ""),
         "avatar_url": str(doc.get("avatar_url") or ""),
+        "role": role,
         "user_type": user_type,
         "business_profile_completed": completed,
         "business_profile": business_profile,

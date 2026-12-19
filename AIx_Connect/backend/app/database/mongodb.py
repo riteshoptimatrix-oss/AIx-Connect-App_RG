@@ -5,8 +5,14 @@ from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from pymongo import ASCENDING, DESCENDING
 
 from app.core.config import get_settings
+from app.core.security import hash_password
 from app.models.business_categories import ensure_business_categories_seeded
-from app.models.user import generate_username_candidate, normalize_username
+from app.models.user import (
+    ROLE_ADMIN,
+    generate_username_candidate,
+    new_user_document,
+    normalize_username,
+)
 
 
 class MongoDBManager:
@@ -170,6 +176,71 @@ class MongoDBManager:
             unique=True,
             name="uq_network_discoveries_user_target",
         )
+
+        await users.create_index([("role", ASCENDING)], name="idx_users_role")
+
+        activity_logs = self.db["activity_logs"]
+        await activity_logs.create_index(
+            [("created_at", DESCENDING)],
+            name="idx_activity_logs_created",
+        )
+        await activity_logs.create_index(
+            [("user_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_activity_logs_user_created",
+        )
+        await activity_logs.create_index(
+            [("action", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_activity_logs_action_created",
+        )
+        await activity_logs.create_index(
+            [("module", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_activity_logs_module_created",
+        )
+
+        await self._ensure_admin_user()
+
+    async def _ensure_admin_user(self) -> None:
+        if self.db is None:
+            return
+        settings = get_settings()
+        admin_email = (settings.ADMIN_EMAIL or "").strip().lower()
+        admin_password = settings.ADMIN_PASSWORD or ""
+        if not admin_email or not admin_password:
+            return
+        users = self.db["users"]
+        existing = await users.find_one({"email": admin_email})
+        if existing is None:
+            doc = new_user_document(
+                full_name=settings.ADMIN_FULL_NAME or "AIx Connect Admin",
+                email=admin_email,
+                password_hash=hash_password(admin_password),
+                username="admin",
+                headline="Platform Administrator",
+                company="AIx Connect",
+                role=ROLE_ADMIN,
+            )
+            # Ensure unique username if "admin" is already taken by another user
+            if await users.find_one({"username": doc["username"]}, {"_id": 1}) is not None:
+                doc["username"] = await self._generate_unique_admin_username()
+            await users.insert_one(doc)
+        else:
+            updates: dict = {}
+            if existing.get("role") != ROLE_ADMIN:
+                updates["role"] = ROLE_ADMIN
+            if not existing.get("is_active", True):
+                updates["is_active"] = True
+            if updates:
+                await users.update_one({"_id": existing["_id"]}, {"$set": updates})
+
+    async def _generate_unique_admin_username(self) -> str:
+        assert self.db is not None
+        users = self.db["users"]
+        suffix = 1
+        while True:
+            candidate = f"admin_{suffix}"
+            if await users.find_one({"username": candidate}, {"_id": 1}) is None:
+                return candidate
+            suffix += 1
 
     async def _backfill_user_usernames(self) -> None:
         if self.db is None:
