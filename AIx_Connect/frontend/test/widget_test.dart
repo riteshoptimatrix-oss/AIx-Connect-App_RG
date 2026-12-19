@@ -736,8 +736,8 @@ void main() {
     await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
     expect(find.text('Plot & Area Map'), findsOneWidget);
-    expect(find.text('Within 7 km (1)'), findsOneWidget);
-    expect(find.text('All Areas'), findsOneWidget);
+    expect(find.text('Within 7 km (1)'), findsNothing);
+    expect(find.text('All Areas'), findsNothing);
 
     // Switch to List view: verifies Plot/Area grouping and unresolved contact visibility
     await tester.tap(find.text('List'));
@@ -933,11 +933,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // All geocoded existing contacts appear by default; tapping 'Within 7 km (1)' isolates pins inside 7 km
+    // All geocoded existing contacts appear by default; 'Within 7 km' and 'All Areas' filter chips are removed
     expect(mapProvider.mapPinContacts.map((c) => c.id), ['c-near', 'c-far']);
     expect(find.text('2 pins mapped (3 total • 1 in 7 km)'), findsOneWidget);
+    expect(find.text('Within 7 km (1)'), findsNothing);
+    expect(find.text('All Areas'), findsNothing);
 
-    await tester.tap(find.text('Within 7 km (1)'));
+    mapProvider.setFilterWithinRadius(true);
     await tester.pumpAndSettle();
     expect(mapProvider.mapPinContacts.map((c) => c.id), ['c-near']);
     expect(find.text('1 pins within 7 km'), findsOneWidget);

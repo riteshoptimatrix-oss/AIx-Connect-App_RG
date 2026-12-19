@@ -1092,8 +1092,6 @@ class _MapControlsHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final areas = provider.availableAreas;
-    final plots = provider.availablePlots;
     final inRadiusCount = provider.withinRadiusCount;
 
     return Container(
@@ -1199,80 +1197,14 @@ class _MapControlsHeader extends StatelessWidget {
                   : null,
             ),
           ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                if (provider.userPosition != null) ...[
-                  FilterChip(
-                    avatar: const Icon(Icons.radar_rounded, size: 16),
-                    label: Text('Within 7 km ($inRadiusCount)'),
-                    selected: provider.filterWithinRadius,
-                    onSelected: provider.setFilterWithinRadius,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (provider.networkHighlightCount > 0) ...[
-                  FilterChip(
-                    avatar: const Icon(Icons.hub_outlined, size: 16),
-                    label: Text('Network (${provider.networkHighlightCount})'),
-                    selected: provider.filterNetworkOnly,
-                    onSelected: provider.setFilterNetworkOnly,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (provider.hasAskOverlay) ...[
-                  InputChip(
-                    avatar: const Icon(Icons.filter_alt_outlined, size: 15),
-                    label: Text('Ask Results (${provider.askOverlayCount})'),
-                    onDeleted: provider.clearAskOverlay,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                ChoiceChip(
-                  label: const Text('All Areas'),
-                  selected: provider.selectedArea == null,
-                  onSelected: (_) => provider.setAreaFilterExplicit(null),
-                ),
-                ...areas.map(
-                  (area) => Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: ChoiceChip(
-                      label: Text(area),
-                      selected: provider.selectedArea?.toLowerCase() ==
-                          area.toLowerCase(),
-                      onSelected: (_) => provider.applyAreaFilter(area),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (plots.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  ChoiceChip(
-                    label: const Text('All Plots'),
-                    selected: provider.selectedPlot == null,
-                    onSelected: (_) => provider.applyPlotFilter(null),
-                  ),
-                  ...plots.map(
-                    (plot) => Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: ChoiceChip(
-                        avatar: const Icon(Icons.pin_drop_outlined, size: 14),
-                        label: Text(plot),
-                        selected: provider.selectedPlot?.toLowerCase() ==
-                            plot.toLowerCase(),
-                        onSelected: (_) => provider.applyPlotFilter(plot),
-                      ),
-                    ),
-                  ),
-                ],
+          if (provider.hasAskOverlay) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                avatar: const Icon(Icons.filter_alt_outlined, size: 15),
+                label: Text('Ask Results (${provider.askOverlayCount})'),
+                onDeleted: provider.clearAskOverlay,
               ),
             ),
           ],
