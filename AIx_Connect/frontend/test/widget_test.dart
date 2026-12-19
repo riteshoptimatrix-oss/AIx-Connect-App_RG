@@ -787,7 +787,20 @@ void main() {
     expect(find.text('Rohan Sharma'), findsWidgets);
     expect(find.text('+91 9876543210'), findsWidgets);
 
-    await tester.tap(find.text('Profile'));
+    // EventHub tab displays Event Management & Meeting Management (Coming Soon)
+    await tester.tap(find.text('EventHub'));
+    await tester.pumpAndSettle();
+    expect(find.text('Event Management'), findsOneWidget);
+    expect(find.text('Meeting Management'), findsOneWidget);
+    expect(find.text('Coming Soon'), findsNWidgets(2));
+    await tester.tap(find.text('Event Management'));
+    await tester.pumpAndSettle();
+    expect(find.text('Back to EventHub'), findsOneWidget);
+    await tester.tap(find.text('Back to EventHub'));
+    await tester.pumpAndSettle();
+
+    // Tapping top-bar user avatar opens Profile page
+    await tester.tap(find.byTooltip('Ritesh Gajjar'));
     await tester.pumpAndSettle();
     expect(find.text('Account Information'), findsOneWidget);
     expect(find.text('Security & Preferences'), findsOneWidget);
@@ -1364,9 +1377,13 @@ void main() {
             ),
           ),
         ],
-        child: const MaterialApp(home: MainShellScreen(initialIndex: 5)),
+        child: const MaterialApp(home: MainShellScreen()),
       ),
     );
+    await tester.pumpAndSettle();
+
+    // Open Profile from the top-bar user avatar
+    await tester.tap(find.byTooltip('Explorer Sam'));
     await tester.pumpAndSettle();
 
     // First-visit popup asks Explorer vs Business Owner
@@ -1381,7 +1398,9 @@ void main() {
     expect(find.text('Are you an Explorer or a Business Owner?'), findsNothing);
     expect(find.text('Business Profile Setup'), findsNothing);
 
-    // Navigating away and back to Profile must NOT re-show the popup
+    // Navigating back and to Map, then re-opening Profile must NOT re-show the popup
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
 
@@ -1394,7 +1413,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.byTooltip('Explorer Sam'));
     await tester.pumpAndSettle();
     expect(find.text('Are you an Explorer or a Business Owner?'), findsNothing);
   });
@@ -1452,9 +1471,13 @@ void main() {
             ),
           ),
         ],
-        child: const MaterialApp(home: MainShellScreen(initialIndex: 5)),
+        child: const MaterialApp(home: MainShellScreen()),
       ),
     );
+    await tester.pumpAndSettle();
+
+    // Open Profile from the top-bar user avatar
+    await tester.tap(find.byTooltip('Ritesh Gajjar'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Business Owner'));
@@ -1535,7 +1558,9 @@ void main() {
     expect(authProvider.user?.canUseAskMyNetwork, isTrue);
     expect(find.text('OptiTech Solutions • Ask My Network Unlocked'), findsOneWidget);
 
-    // Switch to Map tab -> Ask My Network is now visible!
+    // Go back to MainShellScreen and switch to Map tab -> Ask My Network is now visible!
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
 

@@ -24,6 +24,18 @@ class AppConfig {
     return base;
   }
 
+  static String resolveUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('/')) {
+      return '$publicBaseUrl$trimmed';
+    }
+    return '$publicBaseUrl/$trimmed';
+  }
+
   static String get webSocketUrl {
     final base = apiBaseUrl;
     if (base.startsWith('https://')) {

@@ -177,6 +177,62 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> uploadAvatar({
+    required Uint8List bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    _isSavingProfile = true;
+    _profileErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await _repository.uploadAvatar(
+        bytes: bytes,
+        filename: filename,
+        contentType: contentType,
+      );
+      _user = updated;
+      _isSavingProfile = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      _profileErrorMessage = e.message;
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _profileErrorMessage = 'Could not upload profile image. Please try again.';
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> removeAvatar() async {
+    _isSavingProfile = true;
+    _profileErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await _repository.removeAvatar();
+      _user = updated;
+      _isSavingProfile = false;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      _profileErrorMessage = e.message;
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _profileErrorMessage = 'Could not remove profile image. Please try again.';
+      _isSavingProfile = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> logout() async {
     _isLoading = true;
     notifyListeners();

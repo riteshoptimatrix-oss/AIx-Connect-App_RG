@@ -21,11 +21,11 @@ class DashboardSectionHeader extends StatelessWidget {
     return Row(
       children: [
         Container(
-          width: 32,
-          height: 32,
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
-            color: accentColor.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(10),
+            color: accentColor.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(11),
           ),
           child: Icon(icon, size: 18, color: accentColor),
         ),
@@ -37,6 +37,7 @@ class DashboardSectionHeader extends StatelessWidget {
               fontSize: 16.5,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
+              letterSpacing: -0.2,
             ),
           ),
         ),
@@ -62,15 +63,9 @@ class DashboardCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: AppColors.surfaceWhite,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.borderLight),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.indigoPrimary.withValues(alpha: 0.04),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        boxShadow: AppColors.softShadow(blur: 18, y: 6),
       ),
       child: child,
     );
@@ -92,16 +87,24 @@ class DashboardEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
       child: Column(
         children: [
-          Icon(icon, size: 30, color: AppColors.textMuted),
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, size: 24, color: AppColors.textMuted),
+          ),
           const SizedBox(height: 10),
           Text(
             title,
             style: const TextStyle(
               fontSize: 14,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
             ),
             textAlign: TextAlign.center,
@@ -134,7 +137,7 @@ class DashboardLoadingBlock extends StatelessWidget {
           width: 24,
           height: 24,
           child: CircularProgressIndicator(
-            strokeWidth: 2.4,
+            strokeWidth: 2.5,
             valueColor: AlwaysStoppedAnimation<Color>(AppColors.indigoPrimary),
           ),
         ),

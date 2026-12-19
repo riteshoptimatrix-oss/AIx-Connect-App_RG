@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, AsyncIterator, Dict, List, Tuple
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import HTTPException, status
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from fastapi import HTTPException, UploadFile, status
+from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorGridFSBucket
 from pymongo import ASCENDING, ReturnDocument
 
 from app.models.business_categories import (
@@ -25,6 +25,16 @@ from app.services.location_service import (
 )
 
 
+MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 5 MB
+ALLOWED_AVATAR_CONTENT_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+}
+
+
 class ProfileService:
     """Manages user account type selection, scalable categories, and Business Profiles."""
 
@@ -32,6 +42,7 @@ class ProfileService:
         self.db = db
         self.users = db["users"]
         self.categories = db["business_categories"]
+        self.avatar_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="user_avatars")
 
     @staticmethod
     def _parse_object_id(user_id: str) -> ObjectId:
@@ -153,3 +164,138 @@ class ProfileService:
             return_document=ReturnDocument.AFTER,
         )
         return UserResponse(**serialize_user_document(updated))
+
+    async def upload_avatar(self, *, user_id: str, file: UploadFile) -> UserResponse:
+        oid = self._parse_object_id(user_id)
+        existing = await self.users.find_one({"_id": oid})
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User account not found.",
+            )
+
+        content_type = (file.content_type or "image/jpeg").strip().lower()
+        if content_type == "image/jpg":
+            content_type = "image/jpeg"
+        if content_type not in ALLOWED_AVATAR_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported image format. Please upload JPG, PNG, WebP, or GIF.",
+            )
+
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded image file is empty.",
+            )
+        if len(raw_bytes) > MAX_AVATAR_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Profile image must be 5 MB or smaller.",
+            )
+
+        old_file_id = existing.get("avatar_file_id")
+        if old_file_id:
+            try:
+                old_oid = (
+                    old_file_id
+                    if isinstance(old_file_id, ObjectId)
+                    else ObjectId(str(old_file_id))
+                )
+                await self.avatar_bucket.delete(old_oid)
+            except Exception:
+                pass
+
+        filename = (file.filename or "avatar.jpg").strip() or "avatar.jpg"
+        new_file_id = await self.avatar_bucket.upload_from_stream(
+            filename,
+            raw_bytes,
+            metadata={"user_id": user_id, "content_type": content_type},
+        )
+
+        now = datetime.now(timezone.utc)
+        avatar_url = f"/api/v1/profile/avatar/{user_id}?v={int(now.timestamp())}"
+
+        updated = await self.users.find_one_and_update(
+            {"_id": oid},
+            {
+                "$set": {
+                    "avatar_file_id": new_file_id,
+                    "avatar_url": avatar_url,
+                    "updated_at": now,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return UserResponse(**serialize_user_document(updated))
+
+    async def delete_avatar(self, *, user_id: str) -> UserResponse:
+        oid = self._parse_object_id(user_id)
+        existing = await self.users.find_one({"_id": oid})
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User account not found.",
+            )
+
+        old_file_id = existing.get("avatar_file_id")
+        if old_file_id:
+            try:
+                old_oid = (
+                    old_file_id
+                    if isinstance(old_file_id, ObjectId)
+                    else ObjectId(str(old_file_id))
+                )
+                await self.avatar_bucket.delete(old_oid)
+            except Exception:
+                pass
+
+        now = datetime.now(timezone.utc)
+        updated = await self.users.find_one_and_update(
+            {"_id": oid},
+            {
+                "$set": {"avatar_url": "", "updated_at": now},
+                "$unset": {"avatar_file_id": ""},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        return UserResponse(**serialize_user_document(updated))
+
+    async def open_avatar_stream(
+        self, *, user_id: str
+    ) -> Tuple[AsyncIterator[bytes], str]:
+        oid = self._parse_object_id(user_id)
+        user_doc = await self.users.find_one({"_id": oid}, {"avatar_file_id": 1})
+        if user_doc is None or not user_doc.get("avatar_file_id"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Profile image not found.",
+            )
+
+        raw_file_id = user_doc["avatar_file_id"]
+        file_oid = (
+            raw_file_id
+            if isinstance(raw_file_id, ObjectId)
+            else ObjectId(str(raw_file_id))
+        )
+
+        try:
+            grid_out = await self.avatar_bucket.open_download_stream(file_oid)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Profile image not found.",
+            ) from exc
+
+        metadata = grid_out.metadata or {}
+        content_type = str(metadata.get("content_type") or "image/jpeg")
+
+        async def _iter_chunks() -> AsyncIterator[bytes]:
+            while True:
+                chunk = await grid_out.readchunk()
+                if not chunk:
+                    break
+                yield chunk
+
+        return _iter_chunks(), content_type

@@ -20,17 +20,17 @@ class BrandButton extends StatelessWidget {
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 180),
-      opacity: enabled ? 1.0 : 0.7,
+      opacity: enabled ? 1.0 : 0.68,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: AppColors.primaryGradient,
+          gradient: AppColors.heroGradient,
           borderRadius: BorderRadius.circular(14),
           boxShadow: enabled
               ? [
                   BoxShadow(
-                    color: AppColors.indigoPrimary.withValues(alpha: 0.25),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
+                    color: AppColors.indigoPrimary.withValues(alpha: 0.28),
+                    blurRadius: 18,
+                    offset: const Offset(0, 7),
                   ),
                 ]
               : null,
@@ -42,6 +42,10 @@ class BrandButton extends StatelessWidget {
             shadowColor: Colors.transparent,
             disabledBackgroundColor: Colors.transparent,
             disabledForegroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 54),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
           ),
           child: isLoading
               ? const SizedBox(
@@ -52,7 +56,14 @@ class BrandButton extends StatelessWidget {
                     valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                   ),
                 )
-              : Text(label),
+              : Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                  ),
+                ),
         ),
       ),
     );

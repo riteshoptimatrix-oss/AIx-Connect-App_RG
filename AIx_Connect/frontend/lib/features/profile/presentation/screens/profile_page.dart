@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +9,7 @@ import '../../../auth/data/models/user_model.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/forgot_password_screen.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../connections/presentation/providers/connections_provider.dart';
 import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../widgets/business_profile_widgets.dart';
@@ -23,9 +25,161 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _isRefreshing = false;
+  bool _isUploadingAvatar = false;
   bool _isEditingBusinessProfile = false;
   bool _isTypeDialogOpen = false;
   bool _categoriesLoaded = false;
+
+  Future<void> _pickAndUploadAvatar(ImageSource source) async {
+    final picker = ImagePicker();
+    final XFile? picked;
+    try {
+      picked = await picker.pickImage(
+        source: source,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 85,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not access camera or gallery.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    setState(() => _isUploadingAvatar = true);
+    final bytes = await picked.readAsBytes();
+    final name = picked.name.isNotEmpty ? picked.name : 'avatar.jpg';
+    final lower = name.toLowerCase();
+    String contentType = 'image/jpeg';
+    if (lower.endsWith('.png')) {
+      contentType = 'image/png';
+    } else if (lower.endsWith('.webp')) {
+      contentType = 'image/webp';
+    } else if (lower.endsWith('.gif')) {
+      contentType = 'image/gif';
+    }
+
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.uploadAvatar(
+      bytes: bytes,
+      filename: name,
+      contentType: contentType,
+    );
+    if (!mounted) return;
+    setState(() => _isUploadingAvatar = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Profile image updated!'
+              : (auth.profileErrorMessage ?? 'Failed to upload profile image.'),
+        ),
+        backgroundColor: ok ? AppColors.success : AppColors.error,
+      ),
+    );
+  }
+
+  Future<void> _removeAvatar() async {
+    setState(() => _isUploadingAvatar = true);
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.removeAvatar();
+    if (!mounted) return;
+    setState(() => _isUploadingAvatar = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Profile image removed.'
+              : (auth.profileErrorMessage ?? 'Failed to remove profile image.'),
+        ),
+        backgroundColor: ok ? AppColors.success : AppColors.error,
+      ),
+    );
+  }
+
+  void _showAvatarOptions() {
+    final hasAvatar =
+        (context.read<AuthProvider>().user?.avatarUrl.trim().isNotEmpty ??
+            false);
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.borderLight,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Text(
+                'Profile Photo',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_library_outlined,
+                  color: AppColors.indigoPrimary,
+                ),
+                title: const Text('Choose from Gallery'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _pickAndUploadAvatar(ImageSource.gallery);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_camera_outlined,
+                  color: AppColors.ceruleanAccent,
+                ),
+                title: const Text('Take a Photo'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _pickAndUploadAvatar(ImageSource.camera);
+                },
+              ),
+              if (hasAvatar)
+                ListTile(
+                  leading: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: AppColors.error,
+                  ),
+                  title: const Text(
+                    'Remove Photo',
+                    style: TextStyle(color: AppColors.error),
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    _removeAvatar();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -204,6 +358,9 @@ class _ProfilePageState extends State<ProfilePage> {
                 children: [
                   _ProfileHeaderCard(
                     user: user,
+                    isUploadingAvatar: _isUploadingAvatar,
+                    onEditAvatar:
+                        user == null || _isUploadingAvatar ? null : _showAvatarOptions,
                     onCopyConnectLink: user == null
                         ? null
                         : () => _copyText(
@@ -319,12 +476,16 @@ class _ProfilePageState extends State<ProfilePage> {
 class _ProfileHeaderCard extends StatelessWidget {
   const _ProfileHeaderCard({
     required this.user,
+    required this.isUploadingAvatar,
+    required this.onEditAvatar,
     required this.onCopyConnectLink,
     required this.onRefresh,
     required this.isRefreshing,
   });
 
   final UserModel? user;
+  final bool isUploadingAvatar;
+  final VoidCallback? onEditAvatar;
   final VoidCallback? onCopyConnectLink;
   final VoidCallback? onRefresh;
   final bool isRefreshing;
@@ -335,35 +496,117 @@ class _ProfileHeaderCard extends StatelessWidget {
         (user?.fullName.trim().isNotEmpty ?? false) ? user!.fullName : 'User';
     final email = user?.email ?? 'Not signed in';
     final isActive = user?.isActive ?? false;
+    final resolvedAvatarUrl = AppConfig.resolveUrl(user?.avatarUrl ?? '');
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: AppColors.primaryGradient,
+        gradient: AppColors.heroGradient,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.indigoPrimary.withValues(alpha: 0.22),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        boxShadow: AppColors.softShadow(
+          tint: AppColors.indigoPrimary,
+          blur: 24,
+          y: 10,
+        ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const BrandSpectrumBar(height: 4),
+          Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 32,
-                backgroundColor: Colors.white.withValues(alpha: 0.22),
-                child: Text(
-                  name[0].toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                  ),
+              GestureDetector(
+                onTap: onEditAvatar,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 66,
+                      height: 66,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.22),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.55),
+                          width: 2,
+                        ),
+                      ),
+                      child: ClipOval(
+                        child: resolvedAvatarUrl.isNotEmpty
+                            ? Image.network(
+                                resolvedAvatarUrl,
+                                fit: BoxFit.cover,
+                                width: 66,
+                                height: 66,
+                                errorBuilder: (_, _, _) => Center(
+                                  child: Text(
+                                    name[0].toUpperCase(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Center(
+                                child: Text(
+                                  name[0].toUpperCase(),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                    if (isUploadingAvatar)
+                      Container(
+                        width: 66,
+                        height: 66,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.black.withValues(alpha: 0.45),
+                        ),
+                        child: const Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceWhite,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.indigoPrimary,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_rounded,
+                          size: 13,
+                          color: AppColors.indigoPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 16),
@@ -467,6 +710,9 @@ class _ProfileHeaderCard extends StatelessWidget {
                 label: Text(isRefreshing ? 'Refreshing...' : 'Refresh Profile'),
               ),
             ],
+          ),
+              ],
+            ),
           ),
         ],
       ),

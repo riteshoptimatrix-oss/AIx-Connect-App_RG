@@ -1,6 +1,7 @@
 from typing import Any, Dict, Tuple
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.api.v1.auth import get_current_session
@@ -78,4 +79,53 @@ async def upsert_business_profile(
     return await _service(db).save_business_profile(
         user_id=current_user.id,
         payload=payload,
+    )
+
+
+@router.post(
+    "/avatar",
+    response_model=UserResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Upload or replace the authenticated user's profile image",
+)
+async def upload_profile_avatar(
+    file: UploadFile = File(...),
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> UserResponse:
+    current_user, _ = session
+    return await _service(db).upload_avatar(
+        user_id=current_user.id,
+        file=file,
+    )
+
+
+@router.delete(
+    "/avatar",
+    response_model=UserResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Remove the authenticated user's profile image",
+)
+async def delete_profile_avatar(
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> UserResponse:
+    current_user, _ = session
+    return await _service(db).delete_avatar(user_id=current_user.id)
+
+
+@router.get(
+    "/avatar/{user_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Stream a user's profile image from GridFS",
+)
+async def get_profile_avatar(
+    user_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> StreamingResponse:
+    stream, content_type = await _service(db).open_avatar_stream(user_id=user_id)
+    return StreamingResponse(
+        stream,
+        media_type=content_type,
+        headers={"Cache-Control": "public, max-age=86400"},
     )

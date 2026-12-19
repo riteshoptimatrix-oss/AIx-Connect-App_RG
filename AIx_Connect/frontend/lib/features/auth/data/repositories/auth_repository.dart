@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http_parser/http_parser.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_exception.dart';
@@ -112,6 +115,38 @@ class AuthRepository {
     final json = await apiClient.put(
       '/profile/business',
       body: profile.toJson(),
+      requiresAuth: true,
+    );
+    final user = UserModel.fromJson(json);
+    await secureStorage.saveUserJson(jsonEncode(user.toJson()));
+    return user;
+  }
+
+  Future<UserModel> uploadAvatar({
+    required Uint8List bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    final parsedType = MediaType.parse(contentType);
+    final json = await apiClient.postMultipart(
+      '/profile/avatar',
+      files: {
+        'file': MultipartFileData(
+          filename: filename,
+          bytes: bytes,
+          contentType: parsedType,
+        ),
+      },
+      requiresAuth: true,
+    );
+    final user = UserModel.fromJson(json);
+    await secureStorage.saveUserJson(jsonEncode(user.toJson()));
+    return user;
+  }
+
+  Future<UserModel> removeAvatar() async {
+    final json = await apiClient.delete(
+      '/profile/avatar',
       requiresAuth: true,
     );
     final user = UserModel.fromJson(json);
