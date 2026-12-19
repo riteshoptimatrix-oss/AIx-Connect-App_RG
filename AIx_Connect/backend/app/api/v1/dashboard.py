@@ -8,6 +8,7 @@ from pymongo import DESCENDING
 from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
 from app.schemas.auth import UserResponse
+from app.services.meetings_service import MeetingsService
 
 router = APIRouter(tags=["Dashboard & Contacts"])
 
@@ -42,10 +43,13 @@ async def get_dashboard_summary(
 ) -> DashboardSummaryResponse:
     current_user, _ = session
     total_contacts = await db["contacts"].count_documents({"user_id": current_user.id})
+    todays_meetings = await MeetingsService(db).count_todays_meetings(
+        viewer_id=current_user.id
+    )
     return DashboardSummaryResponse(
         total_contacts=total_contacts,
         new_leads=0,
-        todays_meetings=0,
+        todays_meetings=todays_meetings,
     )
 
 

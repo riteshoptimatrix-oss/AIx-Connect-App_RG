@@ -2,28 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
+import '../../../events/presentation/screens/events_page.dart';
+import '../../../meetings/presentation/screens/meetings_page.dart';
 
 class EventHubPage extends StatelessWidget {
   const EventHubPage({super.key});
-
-  void _openComingSoon(
-    BuildContext context, {
-    required String title,
-    required String description,
-    required IconData icon,
-    required Color accentColor,
-  }) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _EventHubComingSoonScreen(
-          title: title,
-          description: description,
-          icon: icon,
-          accentColor: accentColor,
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,34 +18,26 @@ class EventHubPage extends StatelessWidget {
         final eventCard = _EventHubCard(
           title: 'Event Management',
           subtitle:
-              'Plan, schedule, and coordinate your corporate events and expos seamlessly.',
+              'Create, publish, and discover events with cover images on the map.',
           icon: Icons.event_rounded,
           accentColor: AppColors.indigoPrimary,
           secondaryColor: AppColors.ceruleanAccent,
-          onTap: () => _openComingSoon(
-            context,
-            title: 'Event Management',
-            description:
-                'Full event scheduling, guest lists, QR check-ins, and live updates are coming soon.',
-            icon: Icons.event_rounded,
-            accentColor: AppColors.indigoPrimary,
+          isComingSoon: false,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const EventsPage()),
           ),
         );
 
         final meetingCard = _EventHubCard(
           title: 'Meeting Management',
           subtitle:
-              'Schedule, track, and follow up on client and team meetings effortlessly.',
+              'Schedule meetings, invite connections, and track RSVPs in real time.',
           icon: Icons.groups_rounded,
           accentColor: AppColors.magentaRose,
           secondaryColor: AppColors.amberGold,
-          onTap: () => _openComingSoon(
-            context,
-            title: 'Meeting Management',
-            description:
-                'Smart meeting scheduling, agenda tracking, and instant follow-up notes are coming soon.',
-            icon: Icons.groups_rounded,
-            accentColor: AppColors.magentaRose,
+          isComingSoon: false,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const MeetingsPage()),
           ),
         );
 
@@ -202,6 +177,7 @@ class _EventHubCard extends StatelessWidget {
     required this.accentColor,
     required this.secondaryColor,
     required this.onTap,
+    this.isComingSoon = true,
   });
 
   final String title;
@@ -210,6 +186,7 @@ class _EventHubCard extends StatelessWidget {
   final Color accentColor;
   final Color secondaryColor;
   final VoidCallback onTap;
+  final bool isComingSoon;
 
   @override
   Widget build(BuildContext context) {
@@ -281,25 +258,26 @@ class _EventHubCard extends StatelessWidget {
                                   letterSpacing: -0.2,
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.amberGold
-                                      .withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: const Text(
-                                  'Coming Soon',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.warning,
+                              if (isComingSoon)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.amberGold
+                                        .withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Text(
+                                    'Coming Soon',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.warning,
+                                    ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -316,7 +294,7 @@ class _EventHubCard extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Preview module',
+                                isComingSoon ? 'Preview module' : 'Open module',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,

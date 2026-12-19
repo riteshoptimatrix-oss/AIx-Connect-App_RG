@@ -15,7 +15,11 @@ import 'features/contacts/data/repositories/contacts_repository.dart';
 import 'features/contacts/presentation/providers/contacts_provider.dart';
 import 'features/dashboard/data/repositories/dashboard_repository.dart';
 import 'features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'features/events/data/repositories/events_repository.dart';
+import 'features/events/presentation/providers/events_provider.dart';
 import 'features/map/data/repositories/map_repository.dart';
+import 'features/meetings/data/repositories/meetings_repository.dart';
+import 'features/meetings/presentation/providers/meetings_provider.dart';
 import 'features/map/presentation/providers/map_provider.dart';
 import 'features/media/data/repositories/company_media_repository.dart';
 import 'features/media/presentation/providers/company_media_provider.dart';
@@ -33,6 +37,8 @@ class AixConnectApp extends StatelessWidget {
     this.mapProvider,
     this.companyMediaProvider,
     this.adminProvider,
+    this.eventsProvider,
+    this.meetingsProvider,
   });
 
   final AuthProvider? authProvider;
@@ -43,6 +49,8 @@ class AixConnectApp extends StatelessWidget {
   final MapProvider? mapProvider;
   final CompanyMediaProvider? companyMediaProvider;
   final AdminProvider? adminProvider;
+  final EventsProvider? eventsProvider;
+  final MeetingsProvider? meetingsProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -108,6 +116,20 @@ class AixConnectApp extends StatelessWidget {
               adminProvider ??
               AdminProvider(
                 repository: AdminRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<EventsProvider>(
+          create: (_) =>
+              eventsProvider ??
+              EventsProvider(
+                repository: EventsRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<MeetingsProvider>(
+          create: (_) =>
+              meetingsProvider ??
+              MeetingsProvider(
+                repository: MeetingsRepository(apiClient: apiClient),
               ),
         ),
       ],

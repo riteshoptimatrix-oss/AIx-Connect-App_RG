@@ -197,6 +197,45 @@ class MongoDBManager:
             name="idx_activity_logs_module_created",
         )
 
+        events = self.db["events"]
+        await events.create_index(
+            [("creator_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_events_creator_created",
+        )
+        await events.create_index(
+            [("status", ASCENDING), ("published_at", DESCENDING)],
+            name="idx_events_status_published",
+        )
+        await events.create_index(
+            [("visibility", ASCENDING), ("status", ASCENDING)],
+            name="idx_events_visibility_status",
+        )
+
+        meetings = self.db["meetings"]
+        await meetings.create_index(
+            [("host_id", ASCENDING), ("scheduled_at", ASCENDING)],
+            name="idx_meetings_host_scheduled",
+        )
+        await meetings.create_index(
+            [("status", ASCENDING), ("scheduled_at", ASCENDING)],
+            name="idx_meetings_status_scheduled",
+        )
+
+        meeting_invitations = self.db["meeting_invitations"]
+        await meeting_invitations.create_index(
+            [("meeting_id", ASCENDING), ("user_id", ASCENDING)],
+            unique=True,
+            name="uq_meeting_invitations_meeting_user",
+        )
+        await meeting_invitations.create_index(
+            [("user_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_meeting_invitations_user_status",
+        )
+        await meeting_invitations.create_index(
+            [("meeting_id", ASCENDING), ("status", ASCENDING)],
+            name="idx_meeting_invitations_meeting_status",
+        )
+
         await self._ensure_admin_user()
 
     async def _ensure_admin_user(self) -> None:

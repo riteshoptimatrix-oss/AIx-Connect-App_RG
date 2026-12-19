@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../meetings/presentation/providers/meetings_provider.dart';
 import '../../data/models/connection_models.dart';
 import '../providers/connections_provider.dart';
 
@@ -236,6 +238,16 @@ class _NotificationTile extends StatelessWidget {
         return ('Accepted', AppColors.success, Icons.check_circle_rounded);
       case 'connection_rejected':
         return ('Declined', AppColors.magentaRose, Icons.cancel_outlined);
+      case 'new_event':
+        return ('New Event', AppColors.amberGold, Icons.event_rounded);
+      case 'meeting_invite':
+        return ('Meeting Invite', AppColors.indigoPrimary, Icons.groups_rounded);
+      case 'meeting_rsvp':
+        return ('Meeting RSVP', AppColors.success, Icons.how_to_reg_rounded);
+      case 'meeting_updated':
+        return ('Rescheduled', AppColors.warning, Icons.update_rounded);
+      case 'meeting_cancelled':
+        return ('Cancelled', AppColors.error, Icons.event_busy_rounded);
       default:
         return ('Update', AppColors.textSecondary, Icons.notifications_rounded);
     }
@@ -256,7 +268,11 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final (typeLabel, typeColor, typeIcon) = _typeMeta();
     final isUnread = !notification.isRead;
-    final hasAvatarUrl = notification.senderAvatarUrl.startsWith('http');
+    final resolvedAvatarUrl =
+        AppConfig.resolveUrl(notification.senderAvatarUrl);
+    final hasAvatarUrl = resolvedAvatarUrl.isNotEmpty;
+    final resolvedEventCoverUrl =
+        AppConfig.resolveUrl(notification.eventCoverUrl);
 
     return Material(
       color: isUnread
@@ -287,7 +303,7 @@ class _NotificationTile extends StatelessWidget {
                     child: hasAvatarUrl
                         ? ClipOval(
                             child: Image.network(
-                              notification.senderAvatarUrl,
+                              resolvedAvatarUrl,
                               width: 44,
                               height: 44,
                               fit: BoxFit.cover,
@@ -394,6 +410,151 @@ class _NotificationTile extends StatelessWidget {
                           color: AppColors.textSecondary,
                           height: 1.3,
                         ),
+                      ),
+                    ],
+                    if (notification.isEventNotification &&
+                        (resolvedEventCoverUrl.isNotEmpty ||
+                            notification.eventLocation.isNotEmpty)) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.borderLight),
+                        ),
+                        child: Row(
+                          children: [
+                            if (resolvedEventCoverUrl.isNotEmpty) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.network(
+                                  resolvedEventCoverUrl,
+                                  width: 48,
+                                  height: 36,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 120,
+                                  errorBuilder: (_, _, _) => Container(
+                                    width: 48,
+                                    height: 36,
+                                    color: AppColors.indigoPrimary
+                                        .withValues(alpha: 0.12),
+                                    child: const Icon(
+                                      Icons.event_rounded,
+                                      size: 18,
+                                      color: AppColors.indigoPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Text(
+                                notification.eventLocation.isNotEmpty
+                                    ? notification.eventLocation
+                                    : notification.eventTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (notification.isMeetingInviteNotification &&
+                        (notification.meetingId?.isNotEmpty ?? false)) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              backgroundColor:
+                                  AppColors.success.withValues(alpha: 0.14),
+                              foregroundColor: AppColors.success,
+                            ),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                final res = await context
+                                    .read<MeetingsProvider>()
+                                    .respond(
+                                      meetingId: notification.meetingId!,
+                                      status: 'ACCEPTED',
+                                    );
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      res != null
+                                          ? 'Meeting accepted!'
+                                          : 'Could not accept meeting.',
+                                    ),
+                                    backgroundColor: res != null
+                                        ? AppColors.success
+                                        : AppColors.error,
+                                  ),
+                                );
+                              } on ProviderNotFoundException {
+                                // Optional in isolated widget tests
+                              }
+                            },
+                            child: const Text(
+                              'Accept',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              foregroundColor: AppColors.error,
+                            ),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                final res = await context
+                                    .read<MeetingsProvider>()
+                                    .respond(
+                                      meetingId: notification.meetingId!,
+                                      status: 'DECLINED',
+                                    );
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      res != null
+                                          ? 'Meeting declined.'
+                                          : 'Could not decline meeting.',
+                                    ),
+                                    backgroundColor: res != null
+                                        ? AppColors.warning
+                                        : AppColors.error,
+                                  ),
+                                );
+                              } on ProviderNotFoundException {
+                                // Optional in isolated widget tests
+                              }
+                            },
+                            child: const Text(
+                              'Decline',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                     if (notification.senderUsername.isNotEmpty) ...[

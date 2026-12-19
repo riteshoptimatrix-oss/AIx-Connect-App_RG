@@ -310,6 +310,16 @@ class AppNotificationModel {
     this.conversationId,
     this.requestId,
     this.connectionId,
+    this.eventId,
+    this.eventTitle = '',
+    this.eventLocation = '',
+    this.eventCoverUrl = '',
+    this.meetingId,
+    this.meetingTitle = '',
+    this.meetingScheduledAt,
+    this.meetingDurationMinutes,
+    this.meetingLocationOrLink = '',
+    this.meetingType = '',
     this.isRead = false,
     this.readAt,
     required this.createdAt,
@@ -327,6 +337,16 @@ class AppNotificationModel {
   final String? conversationId;
   final String? requestId;
   final String? connectionId;
+  final String? eventId;
+  final String eventTitle;
+  final String eventLocation;
+  final String eventCoverUrl;
+  final String? meetingId;
+  final String meetingTitle;
+  final DateTime? meetingScheduledAt;
+  final int? meetingDurationMinutes;
+  final String meetingLocationOrLink;
+  final String meetingType;
   final bool isRead;
   final DateTime? readAt;
   final DateTime createdAt;
@@ -335,6 +355,13 @@ class AppNotificationModel {
   bool get isConnectionRequestNotification => type == 'connection_request';
   bool get isAcceptedNotification => type == 'connection_accepted';
   bool get isRejectedNotification => type == 'connection_rejected';
+  bool get isEventNotification => type == 'new_event';
+  bool get isMeetingInviteNotification => type == 'meeting_invite';
+  bool get isMeetingNotification =>
+      type == 'meeting_invite' ||
+      type == 'meeting_rsvp' ||
+      type == 'meeting_updated' ||
+      type == 'meeting_cancelled';
 
   AppNotificationModel copyWith({bool? isRead, DateTime? readAt}) {
     return AppNotificationModel(
@@ -350,6 +377,16 @@ class AppNotificationModel {
       conversationId: conversationId,
       requestId: requestId,
       connectionId: connectionId,
+      eventId: eventId,
+      eventTitle: eventTitle,
+      eventLocation: eventLocation,
+      eventCoverUrl: eventCoverUrl,
+      meetingId: meetingId,
+      meetingTitle: meetingTitle,
+      meetingScheduledAt: meetingScheduledAt,
+      meetingDurationMinutes: meetingDurationMinutes,
+      meetingLocationOrLink: meetingLocationOrLink,
+      meetingType: meetingType,
       isRead: isRead ?? this.isRead,
       readAt: readAt ?? this.readAt,
       createdAt: createdAt,
@@ -370,6 +407,19 @@ class AppNotificationModel {
       conversationId: json['conversation_id']?.toString(),
       requestId: json['request_id']?.toString(),
       connectionId: json['connection_id']?.toString(),
+      eventId: json['event_id']?.toString(),
+      eventTitle: (json['event_title'] ?? '').toString(),
+      eventLocation: (json['event_location'] ?? '').toString(),
+      eventCoverUrl: (json['event_cover_url'] ?? '').toString(),
+      meetingId: json['meeting_id']?.toString(),
+      meetingTitle: (json['meeting_title'] ?? '').toString(),
+      meetingScheduledAt: json['meeting_scheduled_at'] != null
+          ? DateTime.tryParse(json['meeting_scheduled_at'].toString())
+          : null,
+      meetingDurationMinutes:
+          (json['meeting_duration_minutes'] as num?)?.toInt(),
+      meetingLocationOrLink: (json['meeting_location_or_link'] ?? '').toString(),
+      meetingType: (json['meeting_type'] ?? '').toString(),
       isRead: json['is_read'] as bool? ?? false,
       readAt: json['read_at'] != null
           ? DateTime.tryParse(json['read_at'].toString())

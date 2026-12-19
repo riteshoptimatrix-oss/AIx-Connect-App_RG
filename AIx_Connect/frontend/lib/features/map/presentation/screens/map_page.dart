@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
@@ -15,6 +17,9 @@ import '../../../connections/presentation/screens/private_chat_page.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../contacts/presentation/screens/add_contact_page.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../events/data/models/event_models.dart';
+import '../../../events/presentation/providers/events_provider.dart';
+import '../../../events/presentation/screens/event_detail_page.dart';
 import '../../../media/data/models/company_media_models.dart';
 import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../../../qr/presentation/screens/qr_scanner_page.dart';
@@ -63,6 +68,13 @@ class _MapPageState extends State<MapPage> {
       await provider.initialize(
         initialAreaFilter: widget.initialAreaFilter,
       );
+      try {
+        if (mounted) {
+          context.read<EventsProvider>().loadEvents(silent: true);
+        }
+      } on ProviderNotFoundException {
+        // Optional in isolated widget tests
+      }
       if (mounted && widget.isActive) {
         _syncCameraAfterLoad(provider);
       }
@@ -87,6 +99,13 @@ class _MapPageState extends State<MapPage> {
         if (!mounted) return;
         final provider = context.read<MapProvider>();
         await provider.loadMapContacts(force: true);
+        try {
+          if (mounted) {
+            context.read<EventsProvider>().loadEvents(silent: true);
+          }
+        } on ProviderNotFoundException {
+          // Optional in isolated widget tests
+        }
         if (mounted && widget.isActive) {
           _fitPinsAndUser(provider);
         }
@@ -578,10 +597,192 @@ class _MapPageState extends State<MapPage> {
     return markers;
   }
 
+  List<EventModel> _watchMapEventsSafely(BuildContext context) {
+    try {
+      return context.watch<EventsProvider>().mapEvents;
+    } on ProviderNotFoundException {
+      return const [];
+    }
+  }
+
+  List<Marker> _buildEventMarkers(List<EventModel> events) {
+    if (events.isEmpty) return const [];
+
+    // Lightweight proximity grouping to avoid excessive overlap (~0.0025 deg ≈ 250m)
+    const thresholdDeg = 0.0025;
+    final clusters = <List<EventModel>>[];
+    for (final ev in events) {
+      if (!ev.hasCoordinates) continue;
+      bool added = false;
+      for (final cluster in clusters) {
+        final anchor = cluster.first;
+        if ((anchor.latitude! - ev.latitude!).abs() < thresholdDeg &&
+            (anchor.longitude! - ev.longitude!).abs() < thresholdDeg) {
+          cluster.add(ev);
+          added = true;
+          break;
+        }
+      }
+      if (!added) {
+        clusters.add([ev]);
+      }
+    }
+
+    final markers = <Marker>[];
+    for (final cluster in clusters) {
+      final first = cluster.first;
+      final point = LatLng(first.latitude!, first.longitude!);
+      if (cluster.length == 1) {
+        markers.add(
+          Marker(
+            point: point,
+            width: 58,
+            height: 68,
+            alignment: Alignment.topCenter,
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => EventDetailPage(event: first),
+                ),
+              ),
+              child: _EventImagePinMarker(event: first),
+            ),
+          ),
+        );
+      } else {
+        markers.add(
+          Marker(
+            point: point,
+            width: 66,
+            height: 74,
+            alignment: Alignment.topCenter,
+            child: GestureDetector(
+              onTap: () => _showEventClusterSheet(cluster),
+              child: _EventImagePinMarker(
+                event: first,
+                clusterCount: cluster.length,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return markers;
+  }
+
+  void _showEventClusterSheet(List<EventModel> events) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                '${events.length} Events at this location',
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: events.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final ev = events[i];
+                    final coverUrl = AppConfig.resolveUrl(ev.coverImageUrl);
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: AppColors.borderLight),
+                      ),
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: coverUrl.isNotEmpty
+                            ? Image.network(
+                                coverUrl,
+                                width: 46,
+                                height: 46,
+                                fit: BoxFit.cover,
+                                cacheWidth: 120,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 46,
+                                  height: 46,
+                                  color: AppColors.indigoPrimary
+                                      .withValues(alpha: 0.12),
+                                  child: const Icon(
+                                    Icons.event_rounded,
+                                    color: AppColors.indigoPrimary,
+                                  ),
+                                ),
+                              )
+                            : Container(
+                                width: 46,
+                                height: 46,
+                                color: AppColors.indigoPrimary
+                                    .withValues(alpha: 0.12),
+                                child: const Icon(
+                                  Icons.event_rounded,
+                                  color: AppColors.indigoPrimary,
+                                ),
+                              ),
+                      ),
+                      title: Text(
+                        ev.title,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        ev.locationText.isNotEmpty
+                            ? ev.locationText
+                            : 'by ${ev.creatorName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => EventDetailPage(event: ev),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMapView(MapProvider provider, List<MapContact> pins) {
     final userPos = provider.userPosition;
     final center = provider.initialMapCenter;
     final selected = provider.selectedContact;
+    final mapEvents = _watchMapEventsSafely(context);
     final circlePoints = userPos != null
         ? MapProvider.buildGeodesicCircle(
             userPos,
@@ -657,6 +858,7 @@ class _MapPageState extends State<MapPage> {
                     ),
                   ),
                 ..._buildContactMarkers(provider, pins, userPos, selected),
+                ..._buildEventMarkers(mapEvents),
               ],
             ),
           ],
@@ -1847,4 +2049,117 @@ class _TagPill extends StatelessWidget {
       ),
     );
   }
+}
+
+class _EventImagePinMarker extends StatelessWidget {
+  const _EventImagePinMarker({
+    required this.event,
+    this.clusterCount = 1,
+  });
+
+  final EventModel event;
+  final int clusterCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final coverUrl = AppConfig.resolveUrl(event.coverImageUrl);
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.topCenter,
+      children: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: AppColors.brandSpectrumGradient,
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.indigoPrimary.withValues(alpha: 0.30),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13.5),
+                child: coverUrl.isNotEmpty
+                    ? Image.network(
+                        coverUrl,
+                        fit: BoxFit.cover,
+                        cacheWidth: 140,
+                        cacheHeight: 140,
+                        errorBuilder: (_, _, _) => _fallback(),
+                      )
+                    : _fallback(),
+              ),
+            ),
+            CustomPaint(
+              size: const Size(14, 8),
+              painter: _PinPointerPainter(color: AppColors.indigoPrimary),
+            ),
+          ],
+        ),
+        if (clusterCount > 1)
+          Positioned(
+            top: -4,
+            right: -2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.magentaRose,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+              child: Text(
+                '$clusterCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _fallback() {
+    return Container(
+      color: AppColors.indigoPrimary,
+      child: const Center(
+        child: Icon(
+          Icons.event_rounded,
+          color: Colors.white,
+          size: 24,
+        ),
+      ),
+    );
+  }
+}
+
+class _PinPointerPainter extends CustomPainter {
+  const _PinPointerPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final path = ui.Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PinPointerPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

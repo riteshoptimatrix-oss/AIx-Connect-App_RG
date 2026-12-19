@@ -7,6 +7,8 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../data/models/connection_models.dart';
+import '../../../events/presentation/screens/event_detail_page.dart';
+import '../../../meetings/presentation/screens/meeting_detail_page.dart';
 import '../providers/connections_provider.dart';
 import '../widgets/connections_notifications_panel.dart';
 import 'private_chat_page.dart';
@@ -239,6 +241,26 @@ class _ConnectionsPageState extends State<ConnectionsPage>
               connectionId: notif.connectionId,
             );
       await _openPrivateChat(targetUser);
+      return;
+    }
+
+    if (notif.isEventNotification &&
+        (notif.eventId?.isNotEmpty ?? false)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => EventDetailPage(eventId: notif.eventId),
+        ),
+      );
+      return;
+    }
+
+    if (notif.isMeetingNotification &&
+        (notif.meetingId?.isNotEmpty ?? false)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => MeetingDetailPage(meetingId: notif.meetingId),
+        ),
+      );
       return;
     }
 
