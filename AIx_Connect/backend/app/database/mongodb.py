@@ -112,6 +112,17 @@ class MongoDBManager:
             name="uq_integration_configs_provider",
         )
 
+        user_leadfinder_configs = self.db["user_leadfinder_configs"]
+        await user_leadfinder_configs.create_index(
+            [("user_id", ASCENDING)],
+            unique=True,
+            name="uq_user_leadfinder_user_id",
+        )
+        await user_leadfinder_configs.create_index(
+            [("user_email", ASCENDING)],
+            name="idx_user_leadfinder_user_email",
+        )
+
         leadfinder_cache = self.db["leadfinder_leads_cache"]
         await leadfinder_cache.create_index(
             [("external_lead_id", ASCENDING)],

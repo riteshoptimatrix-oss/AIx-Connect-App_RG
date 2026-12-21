@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from bson import ObjectId
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException, status
 import httpx
@@ -24,8 +25,9 @@ from app.models.contact import (
 from app.schemas.auth import UserResponse
 from app.schemas.leadfinder import (
     AdminLeadFinderConfigResponse,
-    AdminLeadFinderConfigUpdateRequest,
     AdminLeadFinderSyncResponse,
+    AdminUserLeadFinderKeyItem,
+    AdminUserLeadFinderKeyUpdateRequest,
     DashboardLeadFeedItem,
     DashboardLeadsFeedResponse,
     LeadFinderSyncLogItem,
@@ -519,17 +521,35 @@ class LeadFinderService:
 
     def __init__(self, db: AsyncIOMotorDatabase) -> None:
         self.db = db
+        self.users = db["users"]
         self.configs = db["integration_configs"]
+        self.user_configs = db["user_leadfinder_configs"]
         self.cache = db["leadfinder_leads_cache"]
         self.sync_logs = db["leadfinder_sync_logs"]
         self.geocode_cache = db["geocode_cache"]
         self.contacts = db["contacts"]
         self.enrichment_jobs = db["leadfinder_enrichment_jobs"]
 
-    async def _get_config_doc(self) -> Optional[Dict[str, Any]]:
-        return await self.configs.find_one({"provider": PROVIDER_NAME})
+    async def _get_target_user_doc(self, user_id: str) -> Dict[str, Any]:
+        try:
+            oid = ObjectId(user_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid user ID.",
+            ) from exc
+        doc = await self.users.find_one({"_id": oid})
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        return doc
 
-    async def _get_recent_logs(self, limit: int = 12) -> List[LeadFinderSyncLogItem]:
+    async def _get_user_config_doc(self, user_id: str) -> Optional[Dict[str, Any]]:
+        return await self.user_configs.find_one({"user_id": user_id})
+
+    async def _get_recent_logs(self, limit: int = 20) -> List[LeadFinderSyncLogItem]:
         docs = (
             await self.sync_logs.find({})
             .sort("created_at", DESCENDING)
@@ -544,6 +564,8 @@ class LeadFinderService:
                     trigger_type=str(d.get("trigger_type") or "sync"),
                     triggered_by_user_id=d.get("triggered_by_user_id"),
                     triggered_by_email=str(d.get("triggered_by_email") or ""),
+                    target_user_id=d.get("target_user_id"),
+                    target_user_email=str(d.get("target_user_email") or ""),
                     status=str(d.get("status") or "success"),
                     connection_status=str(d.get("connection_status") or ""),
                     total_fetched=int(d.get("total_fetched") or 0),
@@ -559,50 +581,136 @@ class LeadFinderService:
             )
         return items
 
-    async def _serialize_admin_config(
-        self, doc: Optional[Dict[str, Any]]
-    ) -> AdminLeadFinderConfigResponse:
+    async def _build_admin_overview(self) -> AdminLeadFinderConfigResponse:
         cached_count = await self.cache.count_documents({})
-        recent_logs = await self._get_recent_logs(limit=12)
-        if doc is None:
-            return AdminLeadFinderConfigResponse(
-                cached_leads_count=cached_count,
-                recent_logs=recent_logs,
+        recent_logs = await self._get_recent_logs(limit=20)
+        cfg_docs = (
+            await self.user_configs.find({})
+            .sort("updated_at", DESCENDING)
+            .to_list(length=500)
+        )
+
+        target_user_ids = [str(d["user_id"]) for d in cfg_docs if d.get("user_id")]
+        user_lookup: Dict[str, Dict[str, Any]] = {}
+        lf_lead_counts: Dict[str, int] = {}
+
+        if target_user_ids:
+            valid_oids: List[ObjectId] = []
+            for uid in target_user_ids:
+                try:
+                    valid_oids.append(ObjectId(uid))
+                except Exception:
+                    continue
+            if valid_oids:
+                async for udoc in self.users.find(
+                    {"_id": {"$in": valid_oids}},
+                    {"full_name": 1, "email": 1, "is_active": 1},
+                ):
+                    user_lookup[str(udoc["_id"])] = udoc
+
+            async for row in self.contacts.aggregate(
+                [
+                    {
+                        "$match": {
+                            "user_id": {"$in": target_user_ids},
+                            "lead_source": LEAD_SOURCE_LEADFINDER,
+                        }
+                    },
+                    {"$group": {"_id": "$user_id", "c": {"$sum": 1}}},
+                ]
+            ):
+                lf_lead_counts[str(row["_id"])] = int(row["c"])
+
+        user_items: List[AdminUserLeadFinderKeyItem] = []
+        enabled_count = 0
+        connected_count = 0
+        total_synced_leads = 0
+        latest_synced_at: Optional[datetime] = None
+
+        for d in cfg_docs:
+            uid = str(d.get("user_id") or "")
+            udoc = user_lookup.get(uid)
+            has_key = bool(d.get("api_key_encrypted"))
+            is_enabled = bool(d.get("is_enabled", False))
+            conn_status = str(d.get("connection_status") or "not_configured")
+            if not has_key:
+                conn_status = "not_configured"
+            elif not is_enabled:
+                conn_status = "disabled"
+
+            if is_enabled and has_key:
+                enabled_count += 1
+            if conn_status == "connected" and is_enabled:
+                connected_count += 1
+
+            synced_count = lf_lead_counts.get(uid, 0)
+            total_synced_leads += synced_count
+
+            last_synced = d.get("last_synced_at")
+            if isinstance(last_synced, datetime):
+                if latest_synced_at is None or last_synced > latest_synced_at:
+                    latest_synced_at = last_synced
+
+            raw_summary = d.get("last_sync_summary")
+            summary_obj = (
+                LeadFinderSyncSummary(**raw_summary)
+                if isinstance(raw_summary, dict)
+                else None
             )
 
-        is_enabled = bool(doc.get("is_enabled", False))
-        has_api_key = bool(doc.get("api_key_encrypted"))
-        conn_status = str(doc.get("connection_status") or "not_configured")
-        if not has_api_key:
-            conn_status = "not_configured"
-        elif not is_enabled:
-            conn_status = "disabled"
+            user_items.append(
+                AdminUserLeadFinderKeyItem(
+                    user_id=uid,
+                    user_full_name=str(
+                        (udoc.get("full_name") if udoc else d.get("user_full_name")) or ""
+                    ),
+                    user_email=str(
+                        (udoc.get("email") if udoc else d.get("user_email")) or ""
+                    ),
+                    user_is_active=bool(udoc.get("is_active", True)) if udoc else False,
+                    has_api_key=has_key,
+                    api_key_masked=str(d.get("api_key_masked") or ""),
+                    is_enabled=is_enabled,
+                    connection_status=conn_status,  # type: ignore[arg-type]
+                    last_error=str(d.get("last_error") or ""),
+                    last_validated_at=d.get("last_validated_at"),
+                    last_synced_at=last_synced,
+                    synced_leads_count=synced_count,
+                    last_sync_summary=summary_obj,
+                    updated_at=d.get("updated_at"),
+                )
+            )
 
-        raw_summary = doc.get("last_sync_summary")
-        last_summary = (
-            LeadFinderSyncSummary(**raw_summary)
-            if isinstance(raw_summary, dict)
-            else None
+        user_items.sort(key=lambda item: item.user_full_name.lower() or item.user_email.lower())
+        overall_status = (
+            "connected"
+            if connected_count > 0
+            else (
+                "disabled"
+                if (len(user_items) > 0 and enabled_count == 0)
+                else ("connection_failed" if len(user_items) > 0 else "not_configured")
+            )
         )
+
         return AdminLeadFinderConfigResponse(
             provider=PROVIDER_NAME,
-            is_enabled=is_enabled,
-            has_api_key=has_api_key,
-            api_key_masked=str(doc.get("api_key_masked") or ""),
-            allow_all_users=bool(doc.get("allow_all_users", True)),
-            allowed_user_emails=list(doc.get("allowed_user_emails") or []),
-            connection_status=conn_status,  # type: ignore[arg-type]
-            last_error=str(doc.get("last_error") or ""),
-            last_validated_at=doc.get("last_validated_at"),
-            last_synced_at=doc.get("last_synced_at"),
+            is_enabled=enabled_count > 0,
+            has_api_key=len(user_items) > 0,
+            allow_all_users=False,
+            allowed_user_emails=[u.user_email for u in user_items if u.is_enabled and u.user_email],
+            connection_status=overall_status,  # type: ignore[arg-type]
+            last_synced_at=latest_synced_at,
             cached_leads_count=cached_count,
-            last_sync_summary=last_summary,
+            total_configured_users=len(user_items),
+            enabled_users_count=enabled_count,
+            connected_users_count=connected_count,
+            total_synced_leads_count=total_synced_leads,
+            user_configs=user_items,
             recent_logs=recent_logs,
         )
 
     async def get_admin_config(self) -> AdminLeadFinderConfigResponse:
-        doc = await self._get_config_doc()
-        return await self._serialize_admin_config(doc)
+        return await self._build_admin_overview()
 
     async def fetch_leads_from_upstream(
         self,
@@ -802,11 +910,14 @@ class LeadFinderService:
         return payload
 
     async def _resolve_missing_coordinates_with_cache(
-        self, leads: List[Dict[str, Any]]
+        self,
+        leads: List[Dict[str, Any]],
+        *,
+        owner_user_id: Optional[str] = None,
     ) -> int:
         """
         Geocode only leads missing valid coordinates that have a sufficient address,
-        reusing `geocode_cache` and `leadfinder_leads_cache` to avoid repeat lookups.
+        reusing `geocode_cache` and per-owner `leadfinder_leads_cache` entries.
         """
         missing = [
             lead
@@ -817,11 +928,14 @@ class LeadFinderService:
         if not missing:
             return 0
 
-        # Check cached lead coordinates first
+        # Check cached lead coordinates for the same user key owner first
         ext_ids = [lead["external_lead_id"] for lead in missing]
         cached_leads: Dict[str, Dict[str, Any]] = {}
+        cache_filter: Dict[str, Any] = {"external_lead_id": {"$in": ext_ids}}
+        if owner_user_id:
+            cache_filter["owner_user_id"] = owner_user_id
         async for cdoc in self.cache.find(
-            {"external_lead_id": {"$in": ext_ids}},
+            cache_filter,
             {"external_lead_id": 1, "latitude": 1, "longitude": 1, "map_url": 1, "location_precision": 1, "location_source": 1},
         ):
             cached_leads[str(cdoc["external_lead_id"])] = cdoc
@@ -920,9 +1034,13 @@ class LeadFinderService:
         return geocoded_now
 
     async def _upsert_cache(
-        self, leads: List[Dict[str, Any]], synced_at: datetime
+        self,
+        leads: List[Dict[str, Any]],
+        synced_at: datetime,
+        *,
+        owner_user_id: str = "",
     ) -> Tuple[int, int, int]:
-        """Update shared LeadFinder cache incrementally and return (new, updated, skipped)."""
+        """Update LeadFinder cache incrementally and return (new, updated, skipped)."""
         if not leads:
             return 0, 0, 0
 
@@ -956,15 +1074,19 @@ class LeadFinderService:
                     skipped += 1
                     continue
 
+            set_doc = {
+                **lead,
+                "synced_at": synced_at,
+                "updated_at": synced_at,
+            }
+            if owner_user_id:
+                set_doc["owner_user_id"] = owner_user_id
+
             ops.append(
                 UpdateOne(
                     {"external_lead_id": ext_id},
                     {
-                        "$set": {
-                            **lead,
-                            "synced_at": synced_at,
-                            "updated_at": synced_at,
-                        },
+                        "$set": set_doc,
                         "$setOnInsert": {"created_at": synced_at},
                     },
                     upsert=True,
@@ -1176,12 +1298,16 @@ class LeadFinderService:
         connection_status: str,
         summary: LeadFinderSyncSummary,
         error_message: str = "",
+        target_user_id: Optional[str] = None,
+        target_user_email: str = "",
     ) -> None:
         await self.sync_logs.insert_one(
             {
                 "trigger_type": trigger_type,
                 "triggered_by_user_id": user.id,
                 "triggered_by_email": str(user.email).lower(),
+                "target_user_id": target_user_id or user.id,
+                "target_user_email": (target_user_email or str(user.email)).lower(),
                 "status": sync_status,
                 "connection_status": connection_status,
                 "total_fetched": summary.total_fetched,
@@ -1196,13 +1322,20 @@ class LeadFinderService:
             }
         )
 
-    async def update_admin_config(
+    async def update_admin_user_config(
         self,
-        payload: AdminLeadFinderConfigUpdateRequest,
+        target_user_id: str,
+        payload: AdminUserLeadFinderKeyUpdateRequest,
         admin: UserResponse,
     ) -> AdminLeadFinderConfigResponse:
+        """Assign or update a user's personal LeadFinderAgent API key & enabled state."""
+        user_doc = await self._get_target_user_doc(target_user_id)
+        uid = str(user_doc["_id"])
+        target_email = str(user_doc.get("email") or "").strip().lower()
+        target_name = str(user_doc.get("full_name") or "").strip()
+
         now = datetime.now(timezone.utc)
-        existing = await self._get_config_doc()
+        existing = await self._get_user_config_doc(uid)
 
         encrypted_key = existing.get("api_key_encrypted", "") if existing else ""
         masked_key = existing.get("api_key_masked", "") if existing else ""
@@ -1212,22 +1345,16 @@ class LeadFinderService:
             encrypted_key = encrypt_api_key(incoming_key)
             masked_key = mask_api_key(incoming_key)
 
-        allowed_emails = sorted(
-            {
-                e.strip().lower()
-                for e in payload.allowed_user_emails
-                if e and "@" in e
-            }
-        )
+        if not encrypted_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter a LeadFinderAgent API key for this user.",
+            )
 
         synced_at = existing.get("last_synced_at") if existing else None
         last_sync_summary = existing.get("last_sync_summary") if existing else None
 
-        if not encrypted_key:
-            conn_status = "not_configured"
-            last_error = "API key has not been configured yet." if payload.is_enabled else ""
-            validated_at = None
-        elif not payload.is_enabled:
+        if not payload.is_enabled:
             conn_status = "disabled"
             last_error = ""
             validated_at = existing.get("last_validated_at") if existing else None
@@ -1240,10 +1367,18 @@ class LeadFinderService:
             if conn_status == "connected":
                 try:
                     geocoded_now = await self._resolve_missing_coordinates_with_cache(
-                        leads_fetched
+                        leads_fetched,
+                        owner_user_id=uid,
                     )
-                    imported, updated, skipped = await self._upsert_cache(
-                        leads_fetched, now
+                    await self._upsert_cache(
+                        leads_fetched,
+                        now,
+                        owner_user_id=uid,
+                    )
+                    imported, updated, skipped = await self._sync_leads_to_user_contacts(
+                        user_id=uid,
+                        leads=leads_fetched,
+                        synced_at=now,
                     )
                     synced_at = now
                     last_sync_summary = LeadFinderSyncSummary(
@@ -1255,52 +1390,58 @@ class LeadFinderService:
                         invalid_count=invalid_count,
                     ).model_dump()
                 except Exception as exc:
-                    logger.warning("Initial cache warm on config save skipped: %s", exc)
+                    logger.warning(
+                        "Initial user lead sync on config save skipped for %s: %s",
+                        target_email,
+                        exc,
+                    )
         else:
-            conn_status = str(
-                (existing or {}).get("connection_status") or "connected"
-            )
+            prev_status = str((existing or {}).get("connection_status") or "connected")
+            conn_status = "connected" if prev_status in {"disabled", "not_configured"} else prev_status
             last_error = ""
             validated_at = (existing or {}).get("last_validated_at")
 
-        update_doc = {
-            "provider": PROVIDER_NAME,
-            "api_key_encrypted": encrypted_key,
-            "api_key_masked": masked_key,
-            "is_enabled": bool(payload.is_enabled),
-            "allow_all_users": bool(payload.allow_all_users),
-            "allowed_user_emails": allowed_emails,
-            "connection_status": conn_status,
-            "last_error": last_error,
-            "last_validated_at": validated_at,
-            "last_synced_at": synced_at,
-            "last_sync_summary": last_sync_summary,
-            "updated_by": admin.id,
-            "updated_at": now,
-        }
-        await self.configs.update_one(
-            {"provider": PROVIDER_NAME},
-            {"$set": update_doc, "$setOnInsert": {"created_at": now}},
+        await self.user_configs.update_one(
+            {"user_id": uid},
+            {
+                "$set": {
+                    "user_id": uid,
+                    "user_email": target_email,
+                    "user_full_name": target_name,
+                    "api_key_encrypted": encrypted_key,
+                    "api_key_masked": masked_key,
+                    "is_enabled": bool(payload.is_enabled),
+                    "connection_status": conn_status,
+                    "last_error": last_error,
+                    "last_validated_at": validated_at,
+                    "last_synced_at": synced_at,
+                    "last_sync_summary": last_sync_summary,
+                    "updated_by": admin.id,
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"created_at": now},
+            },
             upsert=True,
         )
 
         await log_activity(
             self.db,
-            action="ADMIN_LEADFINDER_CONFIG_UPDATED",
+            action="ADMIN_LEADFINDER_USER_CONFIG_UPDATED",
             module="admin",
             status="success" if conn_status in {"connected", "disabled"} else "warning",
             user_id=admin.id,
             user_email=str(admin.email),
             user_name=admin.full_name,
             detail=(
-                f"Updated LeadFinderAgent integration "
+                f"Configured LeadFinderAgent API key ({masked_key}) for {target_email} "
                 f"(enabled={payload.is_enabled}, status={conn_status})."
             ),
             metadata={
+                "target_user_id": uid,
+                "target_user_email": target_email,
+                "api_key_masked": masked_key,
                 "is_enabled": payload.is_enabled,
                 "connection_status": conn_status,
-                "allow_all_users": payload.allow_all_users,
-                "allowed_emails_count": len(allowed_emails),
             },
         )
         return await self.get_admin_config()
@@ -1318,20 +1459,27 @@ class LeadFinderService:
         conn_status, msg, _, _ = await self._validate_and_fetch_live(api_key)
         return conn_status, msg
 
-    async def validate_admin_key(
+    async def validate_admin_user_key(
         self,
+        target_user_id: str,
         admin: UserResponse,
         override_api_key: Optional[str] = None,
     ) -> AdminLeadFinderConfigResponse:
+        """Validate a specific user's saved or override LeadFinderAgent API key."""
+        user_doc = await self._get_target_user_doc(target_user_id)
+        uid = str(user_doc["_id"])
+        target_email = str(user_doc.get("email") or "").strip().lower()
+        target_name = str(user_doc.get("full_name") or "").strip()
+
         now = datetime.now(timezone.utc)
-        doc = await self._get_config_doc()
+        doc = await self._get_user_config_doc(uid)
         candidate_key = (override_api_key or "").strip()
 
         if not candidate_key:
             if not doc or not doc.get("api_key_encrypted"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Please enter an API key first.",
+                    detail="Please enter an API key for this user first.",
                 )
             try:
                 candidate_key = decrypt_api_key(doc["api_key_encrypted"])
@@ -1342,8 +1490,12 @@ class LeadFinderService:
                 ) from exc
 
         conn_status, last_error = await self._validate_key_live(candidate_key)
+        is_enabled = True if doc is None else bool(doc.get("is_enabled", True))
         updates: Dict[str, Any] = {
-            "connection_status": conn_status if (doc is None or doc.get("is_enabled", True)) else "disabled",
+            "user_id": uid,
+            "user_email": target_email,
+            "user_full_name": target_name,
+            "connection_status": conn_status if is_enabled else "disabled",
             "last_error": last_error,
             "last_validated_at": now,
             "updated_by": admin.id,
@@ -1353,15 +1505,12 @@ class LeadFinderService:
             updates["api_key_encrypted"] = encrypt_api_key(candidate_key)
             updates["api_key_masked"] = mask_api_key(candidate_key)
 
-        await self.configs.update_one(
-            {"provider": PROVIDER_NAME},
+        await self.user_configs.update_one(
+            {"user_id": uid},
             {
                 "$set": updates,
                 "$setOnInsert": {
-                    "provider": PROVIDER_NAME,
                     "is_enabled": True,
-                    "allow_all_users": True,
-                    "allowed_user_emails": [],
                     "created_at": now,
                 },
             },
@@ -1369,46 +1518,81 @@ class LeadFinderService:
         )
         await log_activity(
             self.db,
-            action="ADMIN_LEADFINDER_KEY_VALIDATED",
+            action="ADMIN_LEADFINDER_USER_KEY_VALIDATED",
             module="admin",
             status="success" if conn_status == "connected" else "error",
             user_id=admin.id,
             user_email=str(admin.email),
             user_name=admin.full_name,
-            detail=f"Validated LeadFinderAgent API key: {conn_status}.",
+            detail=f"Validated LeadFinderAgent API key for {target_email}: {conn_status}.",
+            metadata={"target_user_id": uid, "connection_status": conn_status},
         )
         return await self.get_admin_config()
 
-    async def trigger_admin_sync(
+    async def delete_admin_user_config(
         self,
+        target_user_id: str,
         admin: UserResponse,
-    ) -> AdminLeadFinderSyncResponse:
-        doc = await self._get_config_doc()
-        if doc is None or not doc.get("api_key_encrypted"):
+    ) -> AdminLeadFinderConfigResponse:
+        """Remove a user's LeadFinderAgent API key assignment."""
+        user_doc = await self._get_target_user_doc(target_user_id)
+        uid = str(user_doc["_id"])
+        target_email = str(user_doc.get("email") or "").strip().lower()
+
+        res = await self.user_configs.delete_one({"user_id": uid})
+        if res.deleted_count == 0:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LeadFinderAgent API key is not configured.",
-            )
-        if not doc.get("is_enabled", False):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LeadFinderAgent integration is disabled. Enable it before syncing.",
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No LeadFinderAgent API key configured for this user.",
             )
 
-        try:
-            api_key = decrypt_api_key(doc["api_key_encrypted"])
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
+        await log_activity(
+            self.db,
+            action="ADMIN_LEADFINDER_USER_KEY_REMOVED",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=f"Removed LeadFinderAgent API key for {target_email}.",
+            metadata={"target_user_id": uid, "target_user_email": target_email},
+        )
+        return await self.get_admin_config()
 
+    async def _execute_user_sync_pipeline(
+        self,
+        *,
+        target_user_id: str,
+        target_user_email: str,
+        api_key: str,
+        actor: UserResponse,
+        trigger_type: str,
+        enqueue_playwright: bool = True,
+    ) -> Tuple[
+        List[Dict[str, Any]],
+        LeadFinderSyncSummary,
+        datetime,
+        int,
+    ]:
+        """Shared sync pipeline fetching from LeadFinder API and writing into target user's Contacts."""
         started = time.perf_counter()
         now = datetime.now(timezone.utc)
         try:
             leads, invalid_count = await self.fetch_leads_from_upstream(api_key)
-            geocoded_now = await self._resolve_missing_coordinates_with_cache(leads)
-            imported, updated, skipped = await self._upsert_cache(leads, now)
+            geocoded_now = await self._resolve_missing_coordinates_with_cache(
+                leads,
+                owner_user_id=target_user_id,
+            )
+            await self._upsert_cache(
+                leads,
+                now,
+                owner_user_id=target_user_id,
+            )
+            imported, updated, skipped = await self._sync_leads_to_user_contacts(
+                user_id=target_user_id,
+                leads=leads,
+                synced_at=now,
+            )
             duration_ms = int((time.perf_counter() - started) * 1000)
 
             summary = LeadFinderSyncSummary(
@@ -1420,8 +1604,8 @@ class LeadFinderService:
                 invalid_count=invalid_count,
                 duration_ms=duration_ms,
             )
-            await self.configs.update_one(
-                {"provider": PROVIDER_NAME},
+            await self.user_configs.update_one(
+                {"user_id": target_user_id},
                 {
                     "$set": {
                         "connection_status": "connected",
@@ -1434,39 +1618,25 @@ class LeadFinderService:
                 },
             )
             await self._write_sync_log(
-                trigger_type="admin_sync",
-                user=admin,
+                trigger_type=trigger_type,
+                user=actor,
                 sync_status="success",
                 connection_status="connected",
                 summary=summary,
+                target_user_id=target_user_id,
+                target_user_email=target_user_email,
             )
-            await log_activity(
-                self.db,
-                action="ADMIN_LEADFINDER_SYNC",
-                module="admin",
-                status="success",
-                user_id=admin.id,
-                user_email=str(admin.email),
-                user_name=admin.full_name,
-                detail=(
-                    f"Synced {len(leads)} LeadFinderAgent leads "
-                    f"(new={imported}, updated={updated}, skipped={skipped})."
-                ),
+            enrichment_queued = (
+                await self._enqueue_user_playwright_enrichment(user_id=target_user_id)
+                if enqueue_playwright
+                else 0
             )
-            config = await self.get_admin_config()
-            return AdminLeadFinderSyncResponse(
-                success=True,
-                message=f"Synchronized {len(leads)} leads from LeadFinderAgent.",
-                connection_status="connected",
-                summary=summary,
-                synced_at=now,
-                config=config,
-            )
+            return leads, summary, now, enrichment_queued
         except LeadFinderClientError as exc:
             duration_ms = int((time.perf_counter() - started) * 1000)
             empty_summary = LeadFinderSyncSummary(duration_ms=duration_ms)
-            await self.configs.update_one(
-                {"provider": PROVIDER_NAME},
+            await self.user_configs.update_one(
+                {"user_id": target_user_id},
                 {
                     "$set": {
                         "connection_status": exc.connection_status,
@@ -1476,42 +1646,105 @@ class LeadFinderService:
                 },
             )
             await self._write_sync_log(
-                trigger_type="admin_sync",
-                user=admin,
+                trigger_type=trigger_type,
+                user=actor,
                 sync_status="error",
                 connection_status=exc.connection_status,
                 summary=empty_summary,
                 error_message=exc.message,
+                target_user_id=target_user_id,
+                target_user_email=target_user_email,
             )
             await log_activity(
                 self.db,
-                action="ADMIN_LEADFINDER_SYNC",
-                module="admin",
+                action=(
+                    "ADMIN_LEADFINDER_USER_SYNC"
+                    if trigger_type == "admin_user_sync"
+                    else "USER_LEADFINDER_SYNC"
+                ),
+                module="admin" if trigger_type == "admin_user_sync" else "leads",
                 status="error",
-                user_id=admin.id,
-                user_email=str(admin.email),
-                user_name=admin.full_name,
-                detail=f"LeadFinderAgent sync failed: {exc.message}",
+                user_id=actor.id,
+                user_email=str(actor.email),
+                user_name=actor.full_name,
+                detail=f"LeadFinderAgent sync failed for {target_user_email}: {exc.message}",
             )
             raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
+
+    async def trigger_admin_user_sync(
+        self,
+        target_user_id: str,
+        admin: UserResponse,
+    ) -> AdminLeadFinderSyncResponse:
+        user_doc = await self._get_target_user_doc(target_user_id)
+        uid = str(user_doc["_id"])
+        target_email = str(user_doc.get("email") or "").strip().lower()
+
+        doc = await self._get_user_config_doc(uid)
+        if doc is None or not doc.get("api_key_encrypted"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LeadFinderAgent API key is not configured for this user.",
+            )
+        if not doc.get("is_enabled", False):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LeadFinderAgent integration is disabled for this user.",
+            )
+
+        try:
+            api_key = decrypt_api_key(doc["api_key_encrypted"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        leads, summary, now, _ = await self._execute_user_sync_pipeline(
+            target_user_id=uid,
+            target_user_email=target_email,
+            api_key=api_key,
+            actor=admin,
+            trigger_type="admin_user_sync",
+            enqueue_playwright=True,
+        )
+        await log_activity(
+            self.db,
+            action="ADMIN_LEADFINDER_USER_SYNC",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=(
+                f"Synced {len(leads)} LeadFinderAgent leads for {target_email} "
+                f"(new={summary.imported_count}, updated={summary.updated_count}, skipped={summary.skipped_count})."
+            ),
+            metadata={"target_user_id": uid, "target_user_email": target_email},
+        )
+        config = await self.get_admin_config()
+        return AdminLeadFinderSyncResponse(
+            success=True,
+            message=f"Synchronized {len(leads)} leads for {target_email}.",
+            connection_status="connected",
+            summary=summary,
+            synced_at=now,
+            config=config,
+        )
 
     def _is_user_authorized(
         self, config_doc: Optional[Dict[str, Any]], user: UserResponse
     ) -> Tuple[bool, str]:
         if config_doc is None or not config_doc.get("api_key_encrypted"):
-            return False, "LeadFinderAgent integration has not been configured by Admin yet."
+            return (
+                False,
+                "No LeadFinderAgent API key has been configured for your account by Admin yet.",
+            )
         if not config_doc.get("is_enabled", False):
-            return False, "LeadFinderAgent integration is currently disabled by Admin."
-        if config_doc.get("allow_all_users", True):
-            return True, ""
-        allowed = {
-            str(e).strip().lower()
-            for e in (config_doc.get("allowed_user_emails") or [])
-            if str(e).strip()
-        }
-        if str(user.email).strip().lower() in allowed:
-            return True, ""
-        return False, "Your account is not authorized to access LeadFinderAgent leads."
+            return False, "LeadFinderAgent integration is currently disabled by Admin for your account."
+        if not user.is_active:
+            return False, "Your account is inactive."
+        return True, ""
 
     async def _enqueue_user_playwright_enrichment(
         self, *, user_id: str
@@ -1599,7 +1832,7 @@ class LeadFinderService:
     async def get_user_status(
         self, user: UserResponse
     ) -> UserLeadFinderStatusResponse:
-        doc = await self._get_config_doc()
+        doc = await self._get_user_config_doc(user.id)
         user_leads_count = await self.contacts.count_documents(
             {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
         )
@@ -1641,7 +1874,7 @@ class LeadFinderService:
                 is_authorized=False,
                 connection_status="not_configured",
                 user_leads_count=user_leads_count,
-                message="LeadFinderAgent integration is not configured yet.",
+                message="No LeadFinderAgent API key has been configured for your account by Admin yet.",
                 **enrichment_fields,
             )
 
@@ -1664,12 +1897,12 @@ class LeadFinderService:
     async def sync_for_user(
         self, user: UserResponse
     ) -> UserLeadFinderSyncResponse:
-        doc = await self._get_config_doc()
+        doc = await self._get_user_config_doc(user.id)
         authorized, reason = self._is_user_authorized(doc, user)
         if not authorized:
             status_code = (
                 status.HTTP_403_FORBIDDEN
-                if doc is not None and doc.get("is_enabled", False)
+                if doc is not None
                 else status.HTTP_400_BAD_REQUEST
             )
             raise HTTPException(status_code=status_code, detail=reason)
@@ -1683,133 +1916,65 @@ class LeadFinderService:
                 detail="LeadFinderAgent credentials need attention from an Administrator.",
             ) from exc
 
-        started = time.perf_counter()
-        now = datetime.now(timezone.utc)
-        try:
-            leads, invalid_count = await self.fetch_leads_from_upstream(api_key)
-            geocoded_now = await self._resolve_missing_coordinates_with_cache(leads)
-            await self._upsert_cache(leads, now)
-            imported, updated, skipped = await self._sync_leads_to_user_contacts(
-                user_id=user.id,
-                leads=leads,
-                synced_at=now,
-            )
-            duration_ms = int((time.perf_counter() - started) * 1000)
+        leads, summary, now, enrichment_queued_count = await self._execute_user_sync_pipeline(
+            target_user_id=user.id,
+            target_user_email=str(user.email),
+            api_key=api_key,
+            actor=user,
+            trigger_type="user_sync",
+            enqueue_playwright=True,
+        )
+        await log_activity(
+            self.db,
+            action="USER_LEADFINDER_SYNC",
+            module="leads",
+            status="success",
+            user_id=user.id,
+            user_email=str(user.email),
+            user_name=user.full_name,
+            detail=(
+                f"User synced {len(leads)} LeadFinderAgent leads "
+                f"(imported={summary.imported_count}, updated={summary.updated_count}, skipped={summary.skipped_count})."
+            ),
+        )
 
-            summary = LeadFinderSyncSummary(
-                total_fetched=len(leads) + invalid_count,
-                imported_count=imported,
-                updated_count=updated,
-                skipped_count=skipped,
-                geocoded_count=geocoded_now,
-                invalid_count=invalid_count,
-                duration_ms=duration_ms,
-            )
-            await self.configs.update_one(
-                {"provider": PROVIDER_NAME},
-                {
-                    "$set": {
-                        "connection_status": "connected",
-                        "last_error": "",
-                        "last_validated_at": now,
-                        "last_synced_at": now,
-                        "last_sync_summary": summary.model_dump(),
-                        "updated_at": now,
-                    }
-                },
-            )
-            await self._write_sync_log(
-                trigger_type="user_sync",
-                user=user,
-                sync_status="success",
-                connection_status="connected",
-                summary=summary,
-            )
-            await log_activity(
-                self.db,
-                action="USER_LEADFINDER_SYNC",
-                module="leads",
-                status="success",
-                user_id=user.id,
-                user_email=str(user.email),
-                user_name=user.full_name,
-                detail=(
-                    f"User synced {len(leads)} LeadFinderAgent leads "
-                    f"(imported={imported}, updated={updated}, skipped={skipped})."
-                ),
-            )
-
-            cursor = (
-                self.contacts.find(
-                    {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
-                )
-                .sort("updated_at", DESCENDING)
-                .limit(200)
-            )
-            synced_items: List[ScannedContactResponse] = []
-            async for cdoc in cursor:
-                synced_items.append(
-                    ScannedContactResponse(**serialize_contact_document(cdoc))
-                )
-            total_user_leads = await self.contacts.count_documents(
+        cursor = (
+            self.contacts.find(
                 {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
             )
-            enrichment_queued_count = await self._enqueue_user_playwright_enrichment(
-                user_id=user.id
+            .sort("updated_at", DESCENDING)
+            .limit(200)
+        )
+        synced_items: List[ScannedContactResponse] = []
+        async for cdoc in cursor:
+            synced_items.append(
+                ScannedContactResponse(**serialize_contact_document(cdoc))
             )
-            return UserLeadFinderSyncResponse(
-                success=True,
-                message=(
-                    f"Synced {len(leads)} leads: {imported} imported, "
-                    f"{updated} updated, {skipped} already up to date."
-                ),
-                total_fetched=len(leads) + invalid_count,
-                imported_count=imported,
-                updated_count=updated,
-                skipped_count=skipped,
-                geocoded_count=geocoded_now,
-                invalid_count=invalid_count,
-                total_user_leads=total_user_leads,
-                enrichment_queued_count=enrichment_queued_count,
-                synced_at=now,
-                items=synced_items,
-            )
-        except LeadFinderClientError as exc:
-            duration_ms = int((time.perf_counter() - started) * 1000)
-            await self.configs.update_one(
-                {"provider": PROVIDER_NAME},
-                {
-                    "$set": {
-                        "connection_status": exc.connection_status,
-                        "last_error": exc.message,
-                        "updated_at": now,
-                    }
-                },
-            )
-            await self._write_sync_log(
-                trigger_type="user_sync",
-                user=user,
-                sync_status="error",
-                connection_status=exc.connection_status,
-                summary=LeadFinderSyncSummary(duration_ms=duration_ms),
-                error_message=exc.message,
-            )
-            await log_activity(
-                self.db,
-                action="USER_LEADFINDER_SYNC",
-                module="leads",
-                status="error",
-                user_id=user.id,
-                user_email=str(user.email),
-                user_name=user.full_name,
-                detail=f"LeadFinderAgent sync failed: {exc.message}",
-            )
-            raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
+        total_user_leads = await self.contacts.count_documents(
+            {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
+        )
+        return UserLeadFinderSyncResponse(
+            success=True,
+            message=(
+                f"Synced {len(leads)} leads: {summary.imported_count} imported, "
+                f"{summary.updated_count} updated, {summary.skipped_count} already up to date."
+            ),
+            total_fetched=summary.total_fetched,
+            imported_count=summary.imported_count,
+            updated_count=summary.updated_count,
+            skipped_count=summary.skipped_count,
+            geocoded_count=summary.geocoded_count,
+            invalid_count=summary.invalid_count,
+            total_user_leads=total_user_leads,
+            enrichment_queued_count=enrichment_queued_count,
+            synced_at=now,
+            items=synced_items,
+        )
 
     async def get_dashboard_leads_feed(
         self, user: UserResponse
     ) -> DashboardLeadsFeedResponse:
-        config = await self._get_config_doc()
+        config = await self._get_user_config_doc(user.id)
         authorized, _ = self._is_user_authorized(config, user)
         cursor = (
             self.contacts.find(

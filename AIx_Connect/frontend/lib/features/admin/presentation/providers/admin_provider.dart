@@ -27,6 +27,7 @@ class AdminProvider extends ChangeNotifier {
   AdminSystemHealthData? systemHealth;
   AdminLeadFinderConfigData? leadFinderConfig;
   bool isLeadFinderActionBusy = false;
+  String? busyLeadFinderUserId;
   String? leadFinderActionMessage;
 
   Future<void> _run(Future<void> Function() task) async {
@@ -322,56 +323,98 @@ class AdminProvider extends ChangeNotifier {
     }
   }
 
+  void _syncUsersWithLeadFinderOverview(AdminLeadFinderConfigData? overview) {
+    if (overview == null) return;
+    final byId = <String, AdminUserLeadFinderKeyItem>{
+      for (final item in overview.userConfigs) item.userId: item,
+    };
+    List<AdminUserListItem> applyList(List<AdminUserListItem> list) {
+      return list.map((u) {
+        final match = byId[u.id];
+        if (match == null) {
+          return u.copyWith(
+            hasLeadfinderAccess: false,
+            leadfinderApiKeyMasked: '',
+            leadfinderConnectionStatus: 'not_configured',
+          );
+        }
+        return u.copyWith(
+          hasLeadfinderAccess: match.hasApiKey && match.isEnabled && u.isActive,
+          leadfinderLeadsCount: match.syncedLeadsCount,
+          leadfinderApiKeyMasked: match.apiKeyMasked,
+          leadfinderConnectionStatus: match.connectionStatus,
+        );
+      }).toList();
+    }
+
+    users = applyList(users);
+    pickerUsers = applyList(pickerUsers);
+  }
+
   Future<void> loadLeadFinderConfig() => _run(() async {
         leadFinderConfig = await repository.fetchLeadFinderConfig();
+        _syncUsersWithLeadFinderOverview(leadFinderConfig);
       });
 
-  Future<bool> saveLeadFinderConfig({
+  Future<bool> saveUserLeadFinderKey({
+    required String userId,
     String? apiKey,
     required bool isEnabled,
-    bool allowAllUsers = true,
-    List<String> allowedUserEmails = const [],
     bool validateConnection = true,
   }) async {
     if (isLeadFinderActionBusy) return false;
     isLeadFinderActionBusy = true;
+    busyLeadFinderUserId = userId;
     errorMessage = null;
     leadFinderActionMessage = null;
     notifyListeners();
     try {
-      leadFinderConfig = await repository.updateLeadFinderConfig(
+      final updatedOverview = await repository.updateUserLeadFinderKey(
+        userId,
         apiKey: apiKey,
         isEnabled: isEnabled,
-        allowAllUsers: allowAllUsers,
-        allowedUserEmails: allowedUserEmails,
         validateConnection: validateConnection,
       );
-      leadFinderActionMessage =
-          'Configuration saved (${leadFinderConfig!.statusLabel}).';
+      leadFinderConfig = updatedOverview;
+      _syncUsersWithLeadFinderOverview(updatedOverview);
+      final userCfg = updatedOverview.findUserConfig(userId);
+      final statusText = userCfg?.statusLabel ?? updatedOverview.statusLabel;
+      leadFinderActionMessage = 'Saved settings ($statusText).';
       return true;
     } on ApiException catch (e) {
       errorMessage = e.message;
       return false;
     } catch (_) {
-      errorMessage = 'Failed to save LeadFinderAgent configuration.';
+      errorMessage = 'Failed to save user LeadFinderAgent API key.';
       return false;
     } finally {
       isLeadFinderActionBusy = false;
+      busyLeadFinderUserId = null;
       notifyListeners();
     }
   }
 
-  Future<bool> validateLeadFinderKey({String? apiKey}) async {
+  Future<bool> validateUserLeadFinderKey(
+    String userId, {
+    String? apiKey,
+  }) async {
     if (isLeadFinderActionBusy) return false;
     isLeadFinderActionBusy = true;
+    busyLeadFinderUserId = userId;
     errorMessage = null;
     leadFinderActionMessage = null;
     notifyListeners();
     try {
-      leadFinderConfig = await repository.validateLeadFinderKey(apiKey: apiKey);
+      final updatedOverview = await repository.validateUserLeadFinderKey(
+        userId,
+        apiKey: apiKey,
+      );
+      leadFinderConfig = updatedOverview;
+      _syncUsersWithLeadFinderOverview(updatedOverview);
+      final userCfg = updatedOverview.findUserConfig(userId);
       leadFinderActionMessage =
-          'Connection check: ${leadFinderConfig!.statusLabel}';
-      return leadFinderConfig!.connectionStatus == 'connected';
+          'Connection check: ${userCfg?.statusLabel ?? 'Checked'}';
+      return userCfg?.connectionStatus == 'connected';
     } on ApiException catch (e) {
       errorMessage = e.message;
       return false;
@@ -380,32 +423,63 @@ class AdminProvider extends ChangeNotifier {
       return false;
     } finally {
       isLeadFinderActionBusy = false;
+      busyLeadFinderUserId = null;
       notifyListeners();
     }
   }
 
-  Future<bool> syncLeadFinderNow() async {
+  Future<bool> syncUserLeadFinderNow(String userId) async {
     if (isLeadFinderActionBusy) return false;
     isLeadFinderActionBusy = true;
+    busyLeadFinderUserId = userId;
     errorMessage = null;
     leadFinderActionMessage = null;
     notifyListeners();
     try {
-      final res = await repository.triggerLeadFinderSync();
+      final res = await repository.triggerUserLeadFinderSync(userId);
       leadFinderConfig = res.config;
+      _syncUsersWithLeadFinderOverview(res.config);
       leadFinderActionMessage = res.message;
       return true;
     } on ApiException catch (e) {
       errorMessage = e.message;
       try {
         leadFinderConfig = await repository.fetchLeadFinderConfig();
+        _syncUsersWithLeadFinderOverview(leadFinderConfig);
       } catch (_) {}
       return false;
     } catch (_) {
-      errorMessage = 'Failed to synchronize LeadFinderAgent leads.';
+      errorMessage = 'Failed to synchronize leads for this user.';
       return false;
     } finally {
       isLeadFinderActionBusy = false;
+      busyLeadFinderUserId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> removeUserLeadFinderKey(String userId) async {
+    if (isLeadFinderActionBusy) return false;
+    isLeadFinderActionBusy = true;
+    busyLeadFinderUserId = userId;
+    errorMessage = null;
+    leadFinderActionMessage = null;
+    notifyListeners();
+    try {
+      final updatedOverview = await repository.deleteUserLeadFinderKey(userId);
+      leadFinderConfig = updatedOverview;
+      _syncUsersWithLeadFinderOverview(updatedOverview);
+      leadFinderActionMessage = 'Removed LeadFinderAgent API key.';
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to remove LeadFinderAgent API key.';
+      return false;
+    } finally {
+      isLeadFinderActionBusy = false;
+      busyLeadFinderUserId = null;
       notifyListeners();
     }
   }

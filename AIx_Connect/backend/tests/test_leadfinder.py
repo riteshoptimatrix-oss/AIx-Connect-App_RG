@@ -69,18 +69,21 @@ def _patch_upstream_httpx(
 
 
 @pytest.mark.asyncio
-async def test_leadfinder_admin_rbac_encryption_and_status_states(
+async def test_leadfinder_per_user_rbac_encryption_and_status_states(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user1 = await _register_and_auth(client, "User One", "lf_user1@example.com")
+    user2 = await _register_and_auth(client, "User Two", "lf_user2@example.com")
     admin = await _seed_and_login_admin(client, monkeypatch)
+    u1_id = user1["user"]["id"]
 
     # Regular user cannot access admin integration endpoints
     for method, url in (
         ("GET", "/api/v1/admin/integrations/leadfinder"),
-        ("PUT", "/api/v1/admin/integrations/leadfinder"),
-        ("POST", "/api/v1/admin/integrations/leadfinder/validate"),
-        ("POST", "/api/v1/admin/integrations/leadfinder/sync"),
+        ("PUT", f"/api/v1/admin/integrations/leadfinder/users/{u1_id}"),
+        ("POST", f"/api/v1/admin/integrations/leadfinder/users/{u1_id}/validate"),
+        ("POST", f"/api/v1/admin/integrations/leadfinder/users/{u1_id}/sync"),
+        ("DELETE", f"/api/v1/admin/integrations/leadfinder/users/{u1_id}"),
     ):
         resp = await client.request(method, url, headers=user1["headers"])
         assert resp.status_code == 403
@@ -109,19 +112,20 @@ async def test_leadfinder_admin_rbac_encryption_and_status_states(
     _patch_upstream_httpx(monkeypatch, _invalid_handler)
     bad_key = "aix_test_invalid_secret_99999"
     bad_save = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
-        json={"api_key": bad_key, "is_enabled": True, "allow_all_users": True},
+        f"/api/v1/admin/integrations/leadfinder/users/{u1_id}",
+        json={"api_key": bad_key, "is_enabled": True, "validate_connection": True},
         headers=admin["headers"],
     )
-    assert bad_save.status_code == 200
+    assert bad_save.status_code == 200, bad_save.text
     bad_body = bad_save.json()
-    assert bad_body["connection_status"] == "invalid_api_key"
-    assert bad_body["has_api_key"] is True
+    assert bad_body["total_configured_users"] == 1
+    assert bad_body["user_configs"][0]["connection_status"] == "invalid_api_key"
+    assert bad_body["user_configs"][0]["has_api_key"] is True
     assert bad_key not in json.dumps(bad_body)
 
     # Verify DB stores encrypted key and NEVER plaintext
     db = mongodb.get_database()
-    cfg_doc = await db["integration_configs"].find_one({"provider": "leadfinder_agent"})
+    cfg_doc = await db["user_leadfinder_configs"].find_one({"user_id": u1_id})
     assert cfg_doc is not None
     assert cfg_doc["api_key_encrypted"] != bad_key
     assert bad_key not in json.dumps(cfg_doc, default=str)
@@ -130,67 +134,132 @@ async def test_leadfinder_admin_rbac_encryption_and_status_states(
     logs = await db["activity_logs"].find({}).to_list(length=50)
     assert bad_key not in json.dumps(logs, default=str)
 
-    # 2. Upstream timeout / 500 -> status "connection_failed"
+    # 2. Upstream timeout -> status "connection_failed"
     def _timeout_handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Upstream timed out", request=request)
 
     _patch_upstream_httpx(monkeypatch, _timeout_handler)
     timeout_res = await client.post(
-        "/api/v1/admin/integrations/leadfinder/validate",
+        f"/api/v1/admin/integrations/leadfinder/users/{u1_id}/validate",
         json={},
         headers=admin["headers"],
     )
     assert timeout_res.status_code == 200
-    assert timeout_res.json()["connection_status"] == "connection_failed"
+    assert timeout_res.json()["user_configs"][0]["connection_status"] == "connection_failed"
 
-    # 3. Valid API key -> status "connected"
-    secret_key = "aix_live_valid_secret_abc123xyz"
+    # 3. Valid distinct API keys for user1 and user2
+    secret_key_u1 = "aix_live_user1_secret_abc123xyz"
+    secret_key_u2 = "aix_live_user2_secret_qrs987uvw"
 
-    def _valid_handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers.get("Authorization") == f"Bearer {secret_key}"
+    def _valid_multi_key_handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("Authorization")
         assert request.headers.get("Accept") == "application/json"
+        if auth == f"Bearer {secret_key_u1}":
+            data = [
+                {
+                    "id": "u1-lead-1",
+                    "name": "User1 Exclusive Co",
+                    "business_name": "User1 Exclusive Co",
+                    "category": "SaaS",
+                    "primary_phone": "+919811111111",
+                    "email": "contact@u1exclusive.com",
+                    "address": "Prahlad Nagar, Ahmedabad",
+                    "city": "Ahmedabad",
+                    "state": "Gujarat",
+                    "country": "India",
+                    "latitude": 23.012,
+                    "longitude": 72.512,
+                }
+            ]
+        elif auth == f"Bearer {secret_key_u2}":
+            data = [
+                {
+                    "id": "u2-lead-1",
+                    "name": "User2 Distinct Ltd",
+                    "business_name": "User2 Distinct Ltd",
+                    "category": "FinTech",
+                    "primary_phone": "+919822222222",
+                    "email": "hello@u2distinct.com",
+                    "address": "BKC, Mumbai",
+                    "city": "Mumbai",
+                    "state": "Maharashtra",
+                    "country": "India",
+                    "latitude": 19.065,
+                    "longitude": 72.868,
+                }
+            ]
+        else:
+            return httpx.Response(401, json={"success": False, "message": "Unauthorized"})
         return httpx.Response(
             200,
             json={
                 "success": True,
                 "message": "Leads fetched successfully",
-                "data": [],
-                "pagination": {
-                    "current_page": 1,
-                    "per_page": 100,
-                    "total_records": 0,
-                    "total_pages": 1,
-                },
+                "data": data,
+                "pagination": {"current_page": 1, "per_page": 100, "total_records": 1, "total_pages": 1},
             },
         )
 
-    _patch_upstream_httpx(monkeypatch, _valid_handler)
-    ok_save = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
-        json={"api_key": secret_key, "is_enabled": True, "allow_all_users": True},
+    _patch_upstream_httpx(monkeypatch, _valid_multi_key_handler)
+    ok_u1 = await client.put(
+        f"/api/v1/admin/integrations/leadfinder/users/{u1_id}",
+        json={"api_key": secret_key_u1, "is_enabled": True, "validate_connection": True},
         headers=admin["headers"],
     )
-    assert ok_save.status_code == 200
-    ok_body = ok_save.json()
-    assert ok_body["connection_status"] == "connected"
-    assert ok_body["api_key_masked"].endswith("3xyz")
-    assert secret_key not in json.dumps(ok_body)
-
-    # 4. Disable integration -> status "disabled" & blocks user sync
-    dis_save = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
-        json={"is_enabled": False, "allow_all_users": True},
+    assert ok_u1.status_code == 200
+    ok_u2 = await client.put(
+        f"/api/v1/admin/integrations/leadfinder/users/{user2['user']['id']}",
+        json={"api_key": secret_key_u2, "is_enabled": True, "validate_connection": True},
         headers=admin["headers"],
     )
-    assert dis_save.status_code == 200
-    assert dis_save.json()["connection_status"] == "disabled"
+    assert ok_u2.status_code == 200
+    overview = ok_u2.json()
+    assert overview["total_configured_users"] == 2
+    assert overview["connected_users_count"] == 2
+    by_email = {item["user_email"]: item for item in overview["user_configs"]}
+    assert by_email["lf_user1@example.com"]["api_key_masked"].endswith("3xyz")
+    assert by_email["lf_user2@example.com"]["api_key_masked"].endswith("7uvw")
+    assert secret_key_u1 not in json.dumps(overview)
+    assert secret_key_u2 not in json.dumps(overview)
 
-    user_sync_disabled = await client.post(
+    # Verify each user syncs ONLY their own API key leads
+    u1_contacts = await client.get("/api/v1/contacts", headers=user1["headers"])
+    assert [c["full_name"] for c in u1_contacts.json()["items"]] == ["User1 Exclusive Co"]
+    u2_contacts = await client.get("/api/v1/contacts", headers=user2["headers"])
+    assert [c["full_name"] for c in u2_contacts.json()["items"]] == ["User2 Distinct Ltd"]
+
+    # 4. Disable integration for user1 -> status "disabled" & blocks user1 sync while user2 keeps working
+    dis_u1 = await client.put(
+        f"/api/v1/admin/integrations/leadfinder/users/{u1_id}",
+        json={"is_enabled": False, "validate_connection": False},
+        headers=admin["headers"],
+    )
+    assert dis_u1.status_code == 200
+    dis_map = {item["user_email"]: item for item in dis_u1.json()["user_configs"]}
+    assert dis_map["lf_user1@example.com"]["connection_status"] == "disabled"
+    assert dis_map["lf_user2@example.com"]["connection_status"] == "connected"
+
+    user1_sync_disabled = await client.post(
         "/api/v1/integrations/leadfinder/sync",
         headers=user1["headers"],
     )
-    assert user_sync_disabled.status_code == 400
-    assert "disabled" in user_sync_disabled.json()["detail"].lower()
+    assert user1_sync_disabled.status_code == 403
+    assert "disabled" in user1_sync_disabled.json()["detail"].lower()
+
+    user2_sync_ok = await client.post(
+        "/api/v1/integrations/leadfinder/sync",
+        headers=user2["headers"],
+    )
+    assert user2_sync_ok.status_code == 200
+
+    # 5. Remove user1 key mapping cleanly
+    del_u1 = await client.delete(
+        f"/api/v1/admin/integrations/leadfinder/users/{u1_id}",
+        headers=admin["headers"],
+    )
+    assert del_u1.status_code == 200
+    assert del_u1.json()["total_configured_users"] == 1
+    assert del_u1.json()["user_configs"][0]["user_email"] == "lf_user2@example.com"
 
 
 @pytest.mark.asyncio
@@ -198,7 +267,7 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_allowed = await _register_and_auth(client, "Allowed User", "allowed@example.com")
-    user_blocked = await _register_and_auth(client, "Blocked User", "other@example.com")
+    user_unassigned = await _register_and_auth(client, "Unassigned User", "other@example.com")
     admin = await _seed_and_login_admin(client, monkeypatch)
 
     # Pre-create one manual contact with the same email as a LeadFinder lead to test duplicate prevention
@@ -213,7 +282,6 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
         headers=user_allowed["headers"],
     )
 
-    # Track geocoding calls to verify caching avoids duplicate geocode lookups
     geocode_calls: List[str] = []
 
     async def _fake_geocode(address: str, area: str = "", company: str = ""):
@@ -326,21 +394,22 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
 
     _patch_upstream_httpx(monkeypatch, _paginated_handler)
 
-    # Configure with specific allowed user email -> also warms cache on save
+    # Configure key for allowed@example.com
+    uid_allowed = user_allowed["user"]["id"]
     cfg_res = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
+        f"/api/v1/admin/integrations/leadfinder/users/{uid_allowed}",
         json={
             "api_key": "aix_live_paginated_key_0001",
             "is_enabled": True,
-            "allow_all_users": False,
-            "allowed_user_emails": ["allowed@example.com"],
+            "validate_connection": True,
         },
         headers=admin["headers"],
     )
     assert cfg_res.status_code == 200
-    assert cfg_res.json()["connection_status"] == "connected"
+    assert cfg_res.json()["connected_users_count"] == 1
     assert cfg_res.json()["cached_leads_count"] == 4
     assert cfg_res.json()["last_synced_at"] is not None
+    assert len(geocode_calls) == 1
 
     # Events alerts endpoint used by Home Dashboard must return 200 (not 400)
     alerts_res = await client.get(
@@ -350,9 +419,9 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert alerts_res.status_code == 200
     assert isinstance(alerts_res.json()["items"], list)
 
-    # Admin manual sync refreshes shared cache idempotently
+    # Admin manual per-user sync refreshes idempotently without re-geocoding
     admin_sync = await client.post(
-        "/api/v1/admin/integrations/leadfinder/sync",
+        f"/api/v1/admin/integrations/leadfinder/users/{uid_allowed}/sync",
         headers=admin["headers"],
     )
     assert admin_sync.status_code == 200
@@ -360,14 +429,14 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert admin_sync.json()["summary"]["skipped_count"] == 4
     assert len(geocode_calls) == 1
 
-    # Unauthorized user blocked
-    blocked_sync = await client.post(
+    # Unassigned user has no key and cannot sync
+    unassigned_sync = await client.post(
         "/api/v1/integrations/leadfinder/sync",
-        headers=user_blocked["headers"],
+        headers=user_unassigned["headers"],
     )
-    assert blocked_sync.status_code == 403
+    assert unassigned_sync.status_code == 400
 
-    # Authorized user clicks "LeadFinderAgent's Leads"
+    # Authorized user clicks "LeadFinderAgent's Leads" / "Fetch LeadFinder Leads"
     user_sync = await client.post(
         "/api/v1/integrations/leadfinder/sync",
         headers=user_allowed["headers"],
@@ -375,10 +444,9 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert user_sync.status_code == 200, user_sync.text
     sbody = user_sync.json()
     assert sbody["total_fetched"] == 4
-    # Kutch Tour Guide already existed manually with same email -> enriched/updated, not duplicated!
-    assert sbody["imported_count"] == 3
-    assert sbody["updated_count"] == 1
-    # Geocoder must NOT be called again since cache already resolved Royal Travels
+    assert sbody["imported_count"] == 0
+    assert sbody["updated_count"] == 0
+    assert sbody["skipped_count"] == 4
     assert len(geocode_calls) == 1
 
     # Verify Contacts list contains all 4 unique records without duplicates
@@ -407,7 +475,7 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert map_res.status_code == 200
     m_data = map_res.json()
     assert m_data["total_count"] == 4
-    assert m_data["geocoded_count"] == 3  # Royal Travels (geocoded), Kutch Tour Guide (enriched), Ajay Modi (API coords)
+    assert m_data["geocoded_count"] == 3
 
     # Verify Dashboard summary & leads feed reflect the synced leads
     dash_res = await client.get("/api/v1/dashboard/summary", headers=user_allowed["headers"])
@@ -418,16 +486,6 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     feed_res = await client.get("/api/v1/leads/feed", headers=user_allowed["headers"])
     assert feed_res.status_code == 200
     assert len(feed_res.json()["items"]) == 3
-
-    # Second sync with unchanged data -> zero duplicates, zero inserts, zero updates
-    second_sync = await client.post(
-        "/api/v1/integrations/leadfinder/sync",
-        headers=user_allowed["headers"],
-    )
-    assert second_sync.status_code == 200
-    assert second_sync.json()["imported_count"] == 0
-    assert second_sync.json()["updated_count"] == 0
-    assert second_sync.json()["skipped_count"] == 4
 
     # Modify upstream lead phone -> incremental update updates existing contact cleanly
     page2_items[0]["primary_phone"] = "+919999988888"
@@ -482,73 +540,69 @@ async def test_admin_users_leadfinder_access_and_toggle(
 
     _patch_upstream_httpx(monkeypatch, handler)
 
-    # Configure integration with allow_all_users=True
+    # Assigning/toggling access without key fails cleanly with 400
+    no_key_toggle = await client.patch(
+        f"/api/v1/admin/users/{user2['user']['id']}/leadfinder-access",
+        headers=admin["headers"],
+        json={"has_access": True},
+    )
+    assert no_key_toggle.status_code == 400
+
+    # Assign API key only to Alpha User
     put_res = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
+        f"/api/v1/admin/integrations/leadfinder/users/{user1['user']['id']}",
         headers=admin["headers"],
         json={
-            "api_key": "aix_live_access_test_123456",
+            "api_key": "aix_live_alpha_key_7890",
             "is_enabled": True,
-            "allow_all_users": True,
-            "allowed_user_emails": [],
             "validate_connection": True,
         },
     )
     assert put_res.status_code == 200, put_res.text
 
-    # Alpha syncs 1 lead so leadfinder_leads_count increments
-    sync_alpha = await client.post(
-        "/api/v1/integrations/leadfinder/sync",
-        headers=user1["headers"],
-    )
-    assert sync_alpha.status_code == 200
-
-    # Admin users list reflects has_leadfinder_access + leadfinder_leads_count
+    # Admin users list reflects has_leadfinder_access + masked key + leads count per user
     users_res = await client.get("/api/v1/admin/users", headers=admin["headers"])
     assert users_res.status_code == 200, users_res.text
     by_email = {u["email"]: u for u in users_res.json()["items"]}
     assert by_email["alpha@example.com"]["has_leadfinder_access"] is True
     assert by_email["alpha@example.com"]["leadfinder_leads_count"] == 1
-    assert by_email["beta@example.com"]["has_leadfinder_access"] is True
-    assert by_email["beta@example.com"]["leadfinder_leads_count"] == 0
+    assert by_email["alpha@example.com"]["leadfinder_api_key_masked"].endswith("7890")
+    assert by_email["alpha@example.com"]["leadfinder_connection_status"] == "connected"
+    assert by_email["beta@example.com"]["has_leadfinder_access"] is False
+    assert by_email["beta@example.com"]["leadfinder_api_key_masked"] == ""
+    assert by_email["beta@example.com"]["leadfinder_connection_status"] == "not_configured"
 
-    # Revoke Beta individually -> switches allow_all_users=False, keeps Alpha
-    revoke_beta = await client.patch(
-        f"/api/v1/admin/users/{user2['user']['id']}/leadfinder-access",
+    # Disable Alpha via Users page toggle
+    revoke_alpha = await client.patch(
+        f"/api/v1/admin/users/{user1['user']['id']}/leadfinder-access",
         headers=admin["headers"],
         json={"has_access": False},
     )
-    assert revoke_beta.status_code == 200, revoke_beta.text
-    assert revoke_beta.json()["has_leadfinder_access"] is False
-
-    beta_status = await client.get(
-        "/api/v1/integrations/leadfinder/status",
-        headers=user2["headers"],
-    )
-    assert beta_status.status_code == 200
-    assert beta_status.json()["is_authorized"] is False
+    assert revoke_alpha.status_code == 200, revoke_alpha.text
+    assert revoke_alpha.json()["has_leadfinder_access"] is False
+    assert revoke_alpha.json()["leadfinder_connection_status"] == "disabled"
 
     alpha_status = await client.get(
         "/api/v1/integrations/leadfinder/status",
         headers=user1["headers"],
     )
     assert alpha_status.status_code == 200
-    assert alpha_status.json()["is_authorized"] is True
+    assert alpha_status.json()["is_authorized"] is False
 
-    # Grant Beta individually
-    grant_beta = await client.patch(
-        f"/api/v1/admin/users/{user2['user']['id']}/leadfinder-access",
+    # Re-enable Alpha via Users page toggle
+    grant_alpha = await client.patch(
+        f"/api/v1/admin/users/{user1['user']['id']}/leadfinder-access",
         headers=admin["headers"],
         json={"has_access": True},
     )
-    assert grant_beta.status_code == 200, grant_beta.text
-    assert grant_beta.json()["has_leadfinder_access"] is True
+    assert grant_alpha.status_code == 200, grant_alpha.text
+    assert grant_alpha.json()["has_leadfinder_access"] is True
 
-    beta_status_after = await client.get(
+    alpha_status_after = await client.get(
         "/api/v1/integrations/leadfinder/status",
-        headers=user2["headers"],
+        headers=user1["headers"],
     )
-    assert beta_status_after.json()["is_authorized"] is True
+    assert alpha_status_after.json()["is_authorized"] is True
 
 
 @pytest.mark.asyncio
@@ -620,7 +674,6 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
         force: bool = False,
     ) -> Dict[str, Any]:
         assert run_playwright is True
-        # Ensure probe clears generic search/?api=1&query=... so Playwright lookup runs
         assert "/maps/place/" not in str(probe.get("map_url") or "")
         ext_id = str(probe.get("external_lead_id") or "")
         processed_order.append(ext_id)
@@ -637,7 +690,7 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
         return {
             "area": "Sindhu Bhavan Road",
             "plot_no": "",
-            "latitude": 23.9999,  # Should NOT overwrite valid LeadFinder API coords
+            "latitude": 23.9999,
             "longitude": 72.9999,
             "map_url": "https://www.google.com/maps/place/Existing+Coords+Place/@23.0401,72.5072,17z",
             "location_precision": "exact",
@@ -651,13 +704,11 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
     )
 
     put_res = await client.put(
-        "/api/v1/admin/integrations/leadfinder",
+        f"/api/v1/admin/integrations/leadfinder/users/{user['user']['id']}",
         headers=admin["headers"],
         json={
             "api_key": "aix_live_enrich_test_123456",
             "is_enabled": True,
-            "allow_all_users": True,
-            "allowed_user_emails": [],
             "validate_connection": True,
         },
     )
@@ -670,7 +721,6 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
     assert sync_res.status_code == 200, sync_res.text
     assert sync_res.json()["enrichment_queued_count"] == 2
 
-    # Wait briefly for sequential background worker to finish both leads
     final_status = None
     for _ in range(40):
         st_res = await client.get(
@@ -688,7 +738,6 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
     assert final_status["enrichment_total"] == 2
     assert final_status["enrichment_completed"] == 2
     assert final_status["enrichment_updated"] == 2
-    # Missing-coords lead is processed first, one-by-one before already-geocoded lead
     assert processed_order == ["ext-enr-1", "ext-enr-2"]
 
     contacts_res = await client.get("/api/v1/contacts", headers=user["headers"])
@@ -697,7 +746,6 @@ async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_an
     assert by_ext["ext-enr-1"]["latitude"] == pytest.approx(23.0305, rel=1e-4)
     assert by_ext["ext-enr-1"]["longitude"] == pytest.approx(72.5601, rel=1e-4)
     assert "/maps/place/Missing+Coords+Enterprise" in by_ext["ext-enr-1"]["map_url"]
-    # Existing LeadFinder API coordinates are preserved while map_url upgrades to /maps/place/
     assert by_ext["ext-enr-2"]["latitude"] == pytest.approx(23.0401, rel=1e-4)
     assert by_ext["ext-enr-2"]["longitude"] == pytest.approx(72.5072, rel=1e-4)
     assert "/maps/place/Existing+Coords+Place" in by_ext["ext-enr-2"]["map_url"]

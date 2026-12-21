@@ -274,39 +274,39 @@ class AdminService:
                 if u2 in conn_counts or u2 in user_ids:
                     conn_counts[u2] += 1
 
-        lf_cfg = await self.db["integration_configs"].find_one(
-            {"provider": "leadfinder_agent"},
-            {
-                "is_enabled": 1,
-                "api_key_encrypted": 1,
-                "allow_all_users": 1,
-                "allowed_user_emails": 1,
-            },
-        )
-        lf_active = bool(
-            lf_cfg and lf_cfg.get("is_enabled") and lf_cfg.get("api_key_encrypted")
-        )
-        lf_allow_all = bool(lf_cfg.get("allow_all_users", True)) if lf_cfg else False
-        lf_allowed_emails = (
-            {
-                str(e).strip().lower()
-                for e in (lf_cfg.get("allowed_user_emails") or [])
-                if str(e).strip()
-            }
-            if lf_cfg
-            else set()
-        )
+        lf_cfgs: Dict[str, Dict[str, Any]] = {}
+        if user_ids:
+            async for cfg_doc in self.db["user_leadfinder_configs"].find(
+                {"user_id": {"$in": user_ids}},
+                {
+                    "user_id": 1,
+                    "is_enabled": 1,
+                    "api_key_encrypted": 1,
+                    "api_key_masked": 1,
+                    "connection_status": 1,
+                },
+            ):
+                lf_cfgs[str(cfg_doc.get("user_id") or "")] = cfg_doc
 
         items: List[AdminUserListItem] = []
         for d in docs:
             uid = str(d["_id"])
-            email_lower = str(d.get("email") or "").strip().lower()
             is_user_active = bool(d.get("is_active", True))
-            has_lf_access = (
-                lf_active
-                and is_user_active
-                and (lf_allow_all or email_lower in lf_allowed_emails)
+            lf_cfg = lf_cfgs.get(uid)
+            has_key = bool(lf_cfg and lf_cfg.get("api_key_encrypted"))
+            lf_enabled = bool(lf_cfg and lf_cfg.get("is_enabled", False))
+            lf_masked = str(lf_cfg.get("api_key_masked") or "") if lf_cfg else ""
+            lf_conn_status = (
+                str(lf_cfg.get("connection_status") or "not_configured")
+                if lf_cfg
+                else "not_configured"
             )
+            if not has_key:
+                lf_conn_status = "not_configured"
+            elif not lf_enabled:
+                lf_conn_status = "disabled"
+            has_lf_access = bool(has_key and lf_enabled and is_user_active)
+
             bp = d.get("business_profile") if isinstance(d.get("business_profile"), dict) else {}
             items.append(
                 AdminUserListItem(
@@ -328,6 +328,8 @@ class AdminService:
                     media_count=media_counts.get(uid, 0),
                     has_leadfinder_access=has_lf_access,
                     leadfinder_leads_count=lf_counts.get(uid, 0),
+                    leadfinder_api_key_masked=lf_masked,
+                    leadfinder_connection_status=lf_conn_status,
                     created_at=d["created_at"],
                 )
             )
@@ -437,49 +439,30 @@ class AdminService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found.",
             )
+        uid = str(user_doc["_id"])
         target_email = str(user_doc.get("email") or "").strip().lower()
 
-        cfg_col = self.db["integration_configs"]
-        cfg = await cfg_col.find_one({"provider": "leadfinder_agent"})
+        cfg_col = self.db["user_leadfinder_configs"]
+        cfg = await cfg_col.find_one({"user_id": uid})
         if cfg is None or not cfg.get("api_key_encrypted"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Configure and save the LeadFinderAgent API key first.",
+                detail="No LeadFinderAgent API key is assigned to this user yet. Assign an API key first.",
             )
 
-        allow_all = bool(cfg.get("allow_all_users", True))
-        allowed_emails = {
-            str(e).strip().lower()
-            for e in (cfg.get("allowed_user_emails") or [])
-            if str(e).strip()
-        }
-
-        if has_access:
-            if not allow_all and target_email:
-                allowed_emails.add(target_email)
-        else:
-            if allow_all:
-                # Convert from allow-all to explicit allowlist excluding this user
-                all_active = await self.users.find(
-                    {"is_active": True, "role": {"$ne": ROLE_ADMIN}},
-                    {"email": 1},
-                ).to_list(length=1000)
-                allowed_emails = {
-                    str(u.get("email") or "").strip().lower()
-                    for u in all_active
-                    if str(u.get("email") or "").strip().lower() != target_email
-                }
-                allow_all = False
-            else:
-                allowed_emails.discard(target_email)
-
+        prev_status = str(cfg.get("connection_status") or "connected")
+        new_conn_status = (
+            "disabled"
+            if not has_access
+            else ("connected" if prev_status in {"disabled", "not_configured"} else prev_status)
+        )
         now = datetime.now(timezone.utc)
         await cfg_col.update_one(
-            {"provider": "leadfinder_agent"},
+            {"user_id": uid},
             {
                 "$set": {
-                    "allow_all_users": allow_all,
-                    "allowed_user_emails": sorted(allowed_emails),
+                    "is_enabled": bool(has_access),
+                    "connection_status": new_conn_status,
                     "updated_by": admin.id,
                     "updated_at": now,
                 }
@@ -494,13 +477,12 @@ class AdminService:
             user_email=str(admin.email),
             user_name=admin.full_name,
             detail=(
-                f"{'Granted' if has_access else 'Revoked'} LeadFinderAgent access "
+                f"{'Enabled' if has_access else 'Disabled'} LeadFinderAgent access "
                 f"for {target_email}."
             ),
-            metadata={"target_user_id": target_user_id, "has_access": has_access},
+            metadata={"target_user_id": uid, "has_access": has_access},
         )
 
-        uid = str(user_doc["_id"])
         contacts_count = await self.contacts.count_documents({"user_id": uid})
         lf_count = await self.contacts.count_documents(
             {"user_id": uid, "lead_source": LEAD_SOURCE_LEADFINDER}
@@ -514,11 +496,8 @@ class AdminService:
             if isinstance(user_doc.get("business_profile"), dict)
             else {}
         )
-        effective_access = bool(
-            cfg.get("is_enabled", False)
-            and bool(user_doc.get("is_active", True))
-            and (allow_all or target_email in allowed_emails)
-        )
+        is_user_active = bool(user_doc.get("is_active", True))
+        effective_access = bool(has_access and is_user_active)
         return AdminUserListItem(
             id=uid,
             full_name=str(user_doc.get("full_name") or ""),
@@ -532,12 +511,14 @@ class AdminService:
                 user_doc.get("business_profile_completed", False)
             ),
             business_name=str(bp.get("business_name") or ""),
-            is_active=bool(user_doc.get("is_active", True)),
+            is_active=is_user_active,
             contacts_count=contacts_count,
             connections_count=conn_count,
             media_count=media_count,
             has_leadfinder_access=effective_access,
             leadfinder_leads_count=lf_count,
+            leadfinder_api_key_masked=str(cfg.get("api_key_masked") or ""),
+            leadfinder_connection_status=new_conn_status,
             created_at=user_doc["created_at"],
         )
 
@@ -1110,16 +1091,15 @@ class AdminService:
             "business_categories",
             "network_discoveries",
             "activity_logs",
-            "integration_configs",
+            "user_leadfinder_configs",
             "leadfinder_leads_cache",
             "leadfinder_sync_logs",
         ]
         counts: Dict[str, int] = {}
         for name in col_names:
             counts[name] = await self.db[name].count_documents({})
-        lf_doc = await self.db["integration_configs"].find_one(
-            {"provider": "leadfinder_agent"},
-            {"is_enabled": 1, "api_key_encrypted": 1, "connection_status": 1},
+        active_lf_users = await self.db["user_leadfinder_configs"].count_documents(
+            {"is_enabled": True, "api_key_encrypted": {"$gt": ""}}
         )
         return AdminSystemHealthResponse(
             database_status="connected",
@@ -1128,9 +1108,7 @@ class AdminService:
             collection_counts=counts,
             services={
                 "gemini_configured": bool((settings.GEMINI_API_KEY or "").strip()),
-                "leadfinder_configured": bool(
-                    lf_doc and lf_doc.get("api_key_encrypted") and lf_doc.get("is_enabled")
-                ),
+                "leadfinder_configured": active_lf_users > 0,
                 "nominatim_enabled": True,
                 "arcgis_geocoder_enabled": bool(settings.ARCGIS_GEOCODER_ENABLED),
                 "photon_geocoder_enabled": bool(settings.PHOTON_GEOCODER_ENABLED),

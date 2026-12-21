@@ -164,6 +164,8 @@ class AdminUserListItem {
     this.mediaCount = 0,
     this.hasLeadfinderAccess = false,
     this.leadfinderLeadsCount = 0,
+    this.leadfinderApiKeyMasked = '',
+    this.leadfinderConnectionStatus = 'not_configured',
     required this.createdAt,
   });
 
@@ -183,12 +185,16 @@ class AdminUserListItem {
   final int mediaCount;
   final bool hasLeadfinderAccess;
   final int leadfinderLeadsCount;
+  final String leadfinderApiKeyMasked;
+  final String leadfinderConnectionStatus;
   final DateTime createdAt;
 
   AdminUserListItem copyWith({
     bool? isActive,
     bool? hasLeadfinderAccess,
     int? leadfinderLeadsCount,
+    String? leadfinderApiKeyMasked,
+    String? leadfinderConnectionStatus,
   }) {
     return AdminUserListItem(
       id: id,
@@ -207,6 +213,10 @@ class AdminUserListItem {
       mediaCount: mediaCount,
       hasLeadfinderAccess: hasLeadfinderAccess ?? this.hasLeadfinderAccess,
       leadfinderLeadsCount: leadfinderLeadsCount ?? this.leadfinderLeadsCount,
+      leadfinderApiKeyMasked:
+          leadfinderApiKeyMasked ?? this.leadfinderApiKeyMasked,
+      leadfinderConnectionStatus:
+          leadfinderConnectionStatus ?? this.leadfinderConnectionStatus,
       createdAt: createdAt,
     );
   }
@@ -231,6 +241,10 @@ class AdminUserListItem {
       hasLeadfinderAccess: json['has_leadfinder_access'] as bool? ?? false,
       leadfinderLeadsCount:
           (json['leadfinder_leads_count'] as num?)?.toInt() ?? 0,
+      leadfinderApiKeyMasked:
+          (json['leadfinder_api_key_masked'] ?? '').toString(),
+      leadfinderConnectionStatus:
+          (json['leadfinder_connection_status'] ?? 'not_configured').toString(),
       createdAt:
           DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),
@@ -663,6 +677,8 @@ class AdminLeadFinderSyncLogItem {
     required this.id,
     required this.triggerType,
     this.triggeredByEmail = '',
+    this.targetUserId,
+    this.targetUserEmail = '',
     required this.status,
     this.connectionStatus = '',
     this.totalFetched = 0,
@@ -678,6 +694,8 @@ class AdminLeadFinderSyncLogItem {
   final String id;
   final String triggerType;
   final String triggeredByEmail;
+  final String? targetUserId;
+  final String targetUserEmail;
   final String status;
   final String connectionStatus;
   final int totalFetched;
@@ -694,6 +712,8 @@ class AdminLeadFinderSyncLogItem {
       id: (json['id'] ?? '').toString(),
       triggerType: (json['trigger_type'] ?? 'sync').toString(),
       triggeredByEmail: (json['triggered_by_email'] ?? '').toString(),
+      targetUserId: json['target_user_id']?.toString(),
+      targetUserEmail: (json['target_user_email'] ?? '').toString(),
       status: (json['status'] ?? 'success').toString(),
       connectionStatus: (json['connection_status'] ?? '').toString(),
       totalFetched: (json['total_fetched'] as num?)?.toInt() ?? 0,
@@ -710,20 +730,103 @@ class AdminLeadFinderSyncLogItem {
   }
 }
 
+class AdminUserLeadFinderKeyItem {
+  const AdminUserLeadFinderKeyItem({
+    required this.userId,
+    this.userFullName = '',
+    this.userEmail = '',
+    this.userIsActive = true,
+    this.hasApiKey = false,
+    this.apiKeyMasked = '',
+    this.isEnabled = false,
+    this.connectionStatus = 'not_configured',
+    this.lastError = '',
+    this.lastValidatedAt,
+    this.lastSyncedAt,
+    this.syncedLeadsCount = 0,
+    this.lastSyncSummary,
+    this.updatedAt,
+  });
+
+  final String userId;
+  final String userFullName;
+  final String userEmail;
+  final bool userIsActive;
+  final bool hasApiKey;
+  final String apiKeyMasked;
+  final bool isEnabled;
+  final String connectionStatus;
+  final String lastError;
+  final DateTime? lastValidatedAt;
+  final DateTime? lastSyncedAt;
+  final int syncedLeadsCount;
+  final AdminLeadFinderSyncSummary? lastSyncSummary;
+  final DateTime? updatedAt;
+
+  String get statusLabel {
+    switch (connectionStatus) {
+      case 'connected':
+        return 'Connected';
+      case 'invalid_api_key':
+        return 'Invalid API Key';
+      case 'connection_failed':
+        return 'Connection Failed';
+      case 'disabled':
+        return 'Integration Disabled';
+      default:
+        return 'Not Configured';
+    }
+  }
+
+  factory AdminUserLeadFinderKeyItem.fromJson(Map<String, dynamic> json) {
+    final rawSummary = json['last_sync_summary'];
+    return AdminUserLeadFinderKeyItem(
+      userId: (json['user_id'] ?? '').toString(),
+      userFullName: (json['user_full_name'] ?? '').toString(),
+      userEmail: (json['user_email'] ?? '').toString(),
+      userIsActive: json['user_is_active'] as bool? ?? true,
+      hasApiKey: json['has_api_key'] as bool? ?? false,
+      apiKeyMasked: (json['api_key_masked'] ?? '').toString(),
+      isEnabled: json['is_enabled'] as bool? ?? false,
+      connectionStatus:
+          (json['connection_status'] ?? 'not_configured').toString(),
+      lastError: (json['last_error'] ?? '').toString(),
+      lastValidatedAt: json['last_validated_at'] is String
+          ? DateTime.tryParse(json['last_validated_at'] as String)
+          : null,
+      lastSyncedAt: json['last_synced_at'] is String
+          ? DateTime.tryParse(json['last_synced_at'] as String)
+          : null,
+      syncedLeadsCount: (json['synced_leads_count'] as num?)?.toInt() ?? 0,
+      lastSyncSummary: rawSummary is Map<String, dynamic>
+          ? AdminLeadFinderSyncSummary.fromJson(rawSummary)
+          : null,
+      updatedAt: json['updated_at'] is String
+          ? DateTime.tryParse(json['updated_at'] as String)
+          : null,
+    );
+  }
+}
+
 class AdminLeadFinderConfigData {
   const AdminLeadFinderConfigData({
     this.provider = 'leadfinder_agent',
     this.isEnabled = false,
     this.hasApiKey = false,
     this.apiKeyMasked = '',
-    this.allowAllUsers = true,
+    this.allowAllUsers = false,
     this.allowedUserEmails = const [],
     this.connectionStatus = 'not_configured',
     this.lastError = '',
     this.lastValidatedAt,
     this.lastSyncedAt,
     this.cachedLeadsCount = 0,
+    this.totalConfiguredUsers = 0,
+    this.enabledUsersCount = 0,
+    this.connectedUsersCount = 0,
+    this.totalSyncedLeadsCount = 0,
     this.lastSyncSummary,
+    this.userConfigs = const [],
     this.recentLogs = const [],
   });
 
@@ -738,7 +841,12 @@ class AdminLeadFinderConfigData {
   final DateTime? lastValidatedAt;
   final DateTime? lastSyncedAt;
   final int cachedLeadsCount;
+  final int totalConfiguredUsers;
+  final int enabledUsersCount;
+  final int connectedUsersCount;
+  final int totalSyncedLeadsCount;
   final AdminLeadFinderSyncSummary? lastSyncSummary;
+  final List<AdminUserLeadFinderKeyItem> userConfigs;
   final List<AdminLeadFinderSyncLogItem> recentLogs;
 
   String get statusLabel {
@@ -756,16 +864,24 @@ class AdminLeadFinderConfigData {
     }
   }
 
+  AdminUserLeadFinderKeyItem? findUserConfig(String userId) {
+    for (final item in userConfigs) {
+      if (item.userId == userId) return item;
+    }
+    return null;
+  }
+
   factory AdminLeadFinderConfigData.fromJson(Map<String, dynamic> json) {
     final rawAllowed = json['allowed_user_emails'];
     final rawSummary = json['last_sync_summary'];
+    final rawUserConfigs = json['user_configs'];
     final rawLogs = json['recent_logs'];
     return AdminLeadFinderConfigData(
       provider: (json['provider'] ?? 'leadfinder_agent').toString(),
       isEnabled: json['is_enabled'] as bool? ?? false,
       hasApiKey: json['has_api_key'] as bool? ?? false,
       apiKeyMasked: (json['api_key_masked'] ?? '').toString(),
-      allowAllUsers: json['allow_all_users'] as bool? ?? true,
+      allowAllUsers: json['allow_all_users'] as bool? ?? false,
       allowedUserEmails: rawAllowed is List
           ? rawAllowed.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
           : const [],
@@ -779,9 +895,22 @@ class AdminLeadFinderConfigData {
           ? DateTime.tryParse(json['last_synced_at'] as String)
           : null,
       cachedLeadsCount: (json['cached_leads_count'] as num?)?.toInt() ?? 0,
+      totalConfiguredUsers:
+          (json['total_configured_users'] as num?)?.toInt() ?? 0,
+      enabledUsersCount: (json['enabled_users_count'] as num?)?.toInt() ?? 0,
+      connectedUsersCount:
+          (json['connected_users_count'] as num?)?.toInt() ?? 0,
+      totalSyncedLeadsCount:
+          (json['total_synced_leads_count'] as num?)?.toInt() ?? 0,
       lastSyncSummary: rawSummary is Map<String, dynamic>
           ? AdminLeadFinderSyncSummary.fromJson(rawSummary)
           : null,
+      userConfigs: rawUserConfigs is List
+          ? rawUserConfigs
+              .whereType<Map<String, dynamic>>()
+              .map(AdminUserLeadFinderKeyItem.fromJson)
+              .toList()
+          : const [],
       recentLogs: rawLogs is List
           ? rawLogs
               .whereType<Map<String, dynamic>>()

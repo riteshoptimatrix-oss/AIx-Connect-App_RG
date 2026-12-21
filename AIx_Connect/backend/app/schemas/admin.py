@@ -62,6 +62,8 @@ class AdminUserListItem(BaseModel):
     media_count: int = 0
     has_leadfinder_access: bool = False
     leadfinder_leads_count: int = 0
+    leadfinder_api_key_masked: str = ""
+    leadfinder_connection_status: str = "not_configured"
     created_at: datetime
 
 

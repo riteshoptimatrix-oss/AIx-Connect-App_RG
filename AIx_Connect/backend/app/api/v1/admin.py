@@ -31,9 +31,9 @@ from app.schemas.admin import (
 from app.schemas.auth import MessageResponse, UserResponse
 from app.schemas.leadfinder import (
     AdminLeadFinderConfigResponse,
-    AdminLeadFinderConfigUpdateRequest,
     AdminLeadFinderSyncResponse,
     AdminLeadFinderValidateRequest,
+    AdminUserLeadFinderKeyUpdateRequest,
 )
 from app.services.admin_service import AdminService
 from app.services.leadfinder_service import LeadFinderService
@@ -322,38 +322,64 @@ async def admin_get_leadfinder_config(
 
 
 @router.put(
-    "/integrations/leadfinder",
+    "/integrations/leadfinder/users/{user_id}",
     response_model=AdminLeadFinderConfigResponse,
 )
-async def admin_update_leadfinder_config(
-    payload: AdminLeadFinderConfigUpdateRequest,
+async def admin_update_user_leadfinder_config(
+    user_id: str,
+    payload: AdminUserLeadFinderKeyUpdateRequest,
     admin: UserResponse = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> AdminLeadFinderConfigResponse:
-    return await LeadFinderService(db).update_admin_config(payload, admin)
+    return await LeadFinderService(db).update_admin_user_config(
+        user_id,
+        payload,
+        admin,
+    )
 
 
 @router.post(
-    "/integrations/leadfinder/validate",
+    "/integrations/leadfinder/users/{user_id}/validate",
     response_model=AdminLeadFinderConfigResponse,
 )
-async def admin_validate_leadfinder_key(
+async def admin_validate_user_leadfinder_key(
+    user_id: str,
     payload: AdminLeadFinderValidateRequest = AdminLeadFinderValidateRequest(),
     admin: UserResponse = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> AdminLeadFinderConfigResponse:
-    return await LeadFinderService(db).validate_admin_key(
+    return await LeadFinderService(db).validate_admin_user_key(
+        user_id,
         admin,
         override_api_key=payload.api_key,
     )
 
 
 @router.post(
-    "/integrations/leadfinder/sync",
+    "/integrations/leadfinder/users/{user_id}/sync",
     response_model=AdminLeadFinderSyncResponse,
 )
-async def admin_sync_leadfinder(
+async def admin_sync_user_leadfinder(
+    user_id: str,
     admin: UserResponse = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> AdminLeadFinderSyncResponse:
-    return await LeadFinderService(db).trigger_admin_sync(admin)
+    return await LeadFinderService(db).trigger_admin_user_sync(
+        user_id,
+        admin,
+    )
+
+
+@router.delete(
+    "/integrations/leadfinder/users/{user_id}",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_delete_user_leadfinder_config(
+    user_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await LeadFinderService(db).delete_admin_user_config(
+        user_id,
+        admin,
+    )

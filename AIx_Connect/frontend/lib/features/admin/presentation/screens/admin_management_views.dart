@@ -41,6 +41,123 @@ class _AdminUsersViewState extends State<AdminUsersView> {
         );
   }
 
+  Future<void> _showAssignUserKeyDialog(AdminUserListItem u) async {
+    final provider = context.read<AdminProvider>();
+    final keyCtrl = TextEditingController();
+    bool obscure = true;
+    final hasExisting = u.leadfinderApiKeyMasked.isNotEmpty;
+    bool enabled = hasExisting ? u.hasLeadfinderAccess : true;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(
+            hasExisting
+                ? 'Update Key • ${u.fullName}'
+                : 'Assign API Key • ${u.fullName}',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                u.email,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              if (hasExisting) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Current Key: ${u.leadfinderApiKeyMasked}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.indigoPrimary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: keyCtrl,
+                obscureText: obscure,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: hasExisting
+                      ? 'New API Key (leave blank to keep current)'
+                      : 'LeadFinderAgent API Key *',
+                  hintText: 'aix_live_...',
+                  prefixIcon: const Icon(Icons.vpn_key_outlined),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                    onPressed: () => setDialogState(() => obscure = !obscure),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Enable Integration'),
+                value: enabled,
+                onChanged: (v) => setDialogState(() => enabled = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Save & Validate'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final rawKey = keyCtrl.text.trim();
+    keyCtrl.dispose();
+    if (saved != true || !mounted) return;
+    if (rawKey.isEmpty && !hasExisting) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter an API key.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    final ok = await provider.saveUserLeadFinderKey(
+      userId: u.id,
+      apiKey: rawKey.isNotEmpty ? rawKey : null,
+      isEnabled: enabled,
+      validateConnection: true,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? (provider.leadFinderActionMessage ??
+                  'Updated API key for ${u.fullName}.')
+              : (provider.errorMessage ?? 'Could not save API key.'),
+        ),
+        backgroundColor: ok ? AppColors.success : AppColors.error,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AdminProvider>();
@@ -217,7 +334,7 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                               _TinyChip(
                                 label: '${u.leadfinderLeadsCount} LeadFinder leads',
                               ),
-                            if (u.role != 'admin')
+                            if (u.role != 'admin') ...[
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -226,7 +343,9 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                                 decoration: BoxDecoration(
                                   color: (u.hasLeadfinderAccess
                                           ? AppColors.success
-                                          : AppColors.textSecondary)
+                                          : u.leadfinderApiKeyMasked.isNotEmpty
+                                              ? AppColors.warning
+                                              : AppColors.textSecondary)
                                       .withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
@@ -240,24 +359,63 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                                       size: 13,
                                       color: u.hasLeadfinderAccess
                                           ? AppColors.success
-                                          : AppColors.textSecondary,
+                                          : u.leadfinderApiKeyMasked.isNotEmpty
+                                              ? AppColors.warning
+                                              : AppColors.textSecondary,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
                                       u.hasLeadfinderAccess
                                           ? 'LeadFinder API Access'
-                                          : 'No LeadFinder Access',
+                                          : u.leadfinderApiKeyMasked.isNotEmpty
+                                              ? 'LeadFinder Disabled'
+                                              : 'No LeadFinder Key',
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w600,
                                         color: u.hasLeadfinderAccess
                                             ? AppColors.success
-                                            : AppColors.textSecondary,
+                                            : u.leadfinderApiKeyMasked.isNotEmpty
+                                                ? AppColors.warning
+                                                : AppColors.textSecondary,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
+                              if (u.leadfinderApiKeyMasked.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.indigoPrimary
+                                        .withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.vpn_key_rounded,
+                                        size: 12,
+                                        color: AppColors.indigoPrimary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        u.leadfinderApiKeyMasked,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontFamily: 'monospace',
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.indigoPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
                           ],
                         ),
                         if (u.role != 'admin') ...[
@@ -268,44 +426,61 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                             runSpacing: 8,
                             children: [
                               OutlinedButton.icon(
-                                onPressed: () async {
-                                  final targetAccess = !u.hasLeadfinderAccess;
-                                  final ok = await provider
-                                      .toggleUserLeadfinderAccess(
-                                    u.id,
-                                    hasAccess: targetAccess,
-                                  );
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        ok
-                                            ? (targetAccess
-                                                ? 'LeadFinder API access granted to ${u.fullName}.'
-                                                : 'LeadFinder API access revoked for ${u.fullName}.')
-                                            : (provider.errorMessage ??
-                                                'Could not update LeadFinder access.'),
-                                      ),
-                                      backgroundColor:
-                                          ok ? AppColors.success : AppColors.error,
-                                    ),
-                                  );
-                                },
+                                onPressed: () => _showAssignUserKeyDialog(u),
                                 icon: Icon(
-                                  u.hasLeadfinderAccess
-                                      ? Icons.key_off_rounded
+                                  u.leadfinderApiKeyMasked.isNotEmpty
+                                      ? Icons.edit_outlined
                                       : Icons.vpn_key_outlined,
                                   size: 16,
-                                  color: u.hasLeadfinderAccess
-                                      ? AppColors.warning
-                                      : AppColors.indigoPrimary,
+                                  color: AppColors.indigoPrimary,
                                 ),
                                 label: Text(
-                                  u.hasLeadfinderAccess
-                                      ? 'Revoke LeadFinder'
-                                      : 'Grant LeadFinder',
+                                  u.leadfinderApiKeyMasked.isNotEmpty
+                                      ? 'Update Key'
+                                      : 'Assign API Key',
                                 ),
                               ),
+                              if (u.leadfinderApiKeyMasked.isNotEmpty)
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final targetAccess = !u.hasLeadfinderAccess;
+                                    final ok = await provider
+                                        .toggleUserLeadfinderAccess(
+                                      u.id,
+                                      hasAccess: targetAccess,
+                                    );
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          ok
+                                              ? (targetAccess
+                                                  ? 'LeadFinder API access enabled for ${u.fullName}.'
+                                                  : 'LeadFinder API access disabled for ${u.fullName}.')
+                                              : (provider.errorMessage ??
+                                                  'Could not update LeadFinder access.'),
+                                        ),
+                                        backgroundColor: ok
+                                            ? AppColors.success
+                                            : AppColors.error,
+                                      ),
+                                    );
+                                  },
+                                  icon: Icon(
+                                    u.hasLeadfinderAccess
+                                        ? Icons.pause_circle_outline_rounded
+                                        : Icons.play_circle_outline_rounded,
+                                    size: 16,
+                                    color: u.hasLeadfinderAccess
+                                        ? AppColors.warning
+                                        : AppColors.success,
+                                  ),
+                                  label: Text(
+                                    u.hasLeadfinderAccess
+                                        ? 'Disable LeadFinder'
+                                        : 'Enable LeadFinder',
+                                  ),
+                                ),
                               OutlinedButton.icon(
                                 onPressed: () async {
                                   final ok = await provider.toggleUserStatus(

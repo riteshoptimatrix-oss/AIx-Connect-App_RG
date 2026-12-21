@@ -61,11 +61,7 @@ class _FakeAdminRepository extends AdminRepository {
   _FakeAdminRepository(SecureStorageService s)
       : super(apiClient: ApiClient(secureStorage: s));
 
-  AdminLeadFinderConfigData _cfg = const AdminLeadFinderConfigData(
-    isEnabled: false,
-    hasApiKey: false,
-    connectionStatus: 'not_configured',
-  );
+  final Map<String, AdminUserLeadFinderKeyItem> _userConfigs = {};
 
   final List<AdminUserListItem> _users = [
     AdminUserListItem(
@@ -90,6 +86,36 @@ class _FakeAdminRepository extends AdminRepository {
     ),
   ];
 
+  String _maskKey(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.length <= 4) return 'aix_••••$cleaned';
+    return 'aix_••••${cleaned.substring(cleaned.length - 4)}';
+  }
+
+  AdminLeadFinderConfigData _buildOverview() {
+    final items = _userConfigs.values.toList()
+      ..sort((a, b) => a.userFullName.compareTo(b.userFullName));
+    final enabled = items.where((i) => i.isEnabled).length;
+    final connected =
+        items.where((i) => i.isEnabled && i.connectionStatus == 'connected').length;
+    final totalLeads = items.fold<int>(0, (sum, i) => sum + i.syncedLeadsCount);
+    return AdminLeadFinderConfigData(
+      isEnabled: enabled > 0,
+      hasApiKey: items.isNotEmpty,
+      connectionStatus: connected > 0
+          ? 'connected'
+          : (items.isNotEmpty && enabled == 0
+              ? 'disabled'
+              : (items.isNotEmpty ? 'connection_failed' : 'not_configured')),
+      lastSyncedAt: items.isNotEmpty ? DateTime.utc(2026, 12, 21, 10, 0) : null,
+      totalConfiguredUsers: items.length,
+      enabledUsersCount: enabled,
+      connectedUsersCount: connected,
+      totalSyncedLeadsCount: totalLeads,
+      userConfigs: items,
+    );
+  }
+
   @override
   Future<({List<AdminUserListItem> items, int totalCount})> fetchUsers({
     String query = '',
@@ -106,69 +132,122 @@ class _FakeAdminRepository extends AdminRepository {
     required bool hasAccess,
   }) async {
     final idx = _users.indexWhere((u) => u.id == userId);
-    final updated = _users[idx].copyWith(hasLeadfinderAccess: hasAccess);
+    final curCfg = _userConfigs[userId]!;
+    _userConfigs[userId] = AdminUserLeadFinderKeyItem(
+      userId: curCfg.userId,
+      userFullName: curCfg.userFullName,
+      userEmail: curCfg.userEmail,
+      userIsActive: curCfg.userIsActive,
+      hasApiKey: curCfg.hasApiKey,
+      apiKeyMasked: curCfg.apiKeyMasked,
+      isEnabled: hasAccess,
+      connectionStatus: hasAccess ? 'connected' : 'disabled',
+      lastSyncedAt: curCfg.lastSyncedAt,
+      syncedLeadsCount: curCfg.syncedLeadsCount,
+    );
+    final updated = _users[idx].copyWith(
+      hasLeadfinderAccess: hasAccess,
+      leadfinderConnectionStatus: hasAccess ? 'connected' : 'disabled',
+    );
     _users[idx] = updated;
     return updated;
   }
 
   @override
-  Future<AdminLeadFinderConfigData> fetchLeadFinderConfig() async => _cfg;
+  Future<AdminLeadFinderConfigData> fetchLeadFinderConfig() async =>
+      _buildOverview();
 
   @override
-  Future<AdminLeadFinderConfigData> updateLeadFinderConfig({
+  Future<AdminLeadFinderConfigData> updateUserLeadFinderKey(
+    String userId, {
     String? apiKey,
     required bool isEnabled,
-    bool allowAllUsers = true,
-    List<String> allowedUserEmails = const [],
     bool validateConnection = true,
   }) async {
+    final uIdx = _users.indexWhere((u) => u.id == userId);
+    final u = _users[uIdx];
+    final prev = _userConfigs[userId];
+    final masked = (apiKey != null && apiKey.trim().isNotEmpty)
+        ? _maskKey(apiKey)
+        : (prev?.apiKeyMasked ?? 'aix_••••test');
     final valid = apiKey == null || apiKey.contains('valid');
-    _cfg = AdminLeadFinderConfigData(
-      isEnabled: isEnabled,
+    final status = !isEnabled
+        ? 'disabled'
+        : (valid ? 'connected' : 'invalid_api_key');
+
+    _userConfigs[userId] = AdminUserLeadFinderKeyItem(
+      userId: userId,
+      userFullName: u.fullName,
+      userEmail: u.email,
+      userIsActive: u.isActive,
       hasApiKey: true,
-      apiKeyMasked: 'aix_••••test',
-      allowAllUsers: allowAllUsers,
-      allowedUserEmails: allowedUserEmails,
-      connectionStatus: !isEnabled
-          ? 'disabled'
-          : (valid ? 'connected' : 'invalid_api_key'),
+      apiKeyMasked: masked,
+      isEnabled: isEnabled,
+      connectionStatus: status,
       lastError: valid ? '' : 'Invalid API key.',
       lastSyncedAt: DateTime.utc(2026, 12, 21, 10, 0),
-      cachedLeadsCount: 2,
+      syncedLeadsCount: prev?.syncedLeadsCount ?? u.leadfinderLeadsCount,
     );
-    for (var i = 0; i < _users.length; i++) {
-      final em = _users[i].email.toLowerCase();
-      _users[i] = _users[i].copyWith(
-        hasLeadfinderAccess: isEnabled && (allowAllUsers || allowedUserEmails.contains(em)),
-      );
-    }
-    return _cfg;
+    _users[uIdx] = u.copyWith(
+      hasLeadfinderAccess: isEnabled && status == 'connected',
+      leadfinderApiKeyMasked: masked,
+      leadfinderConnectionStatus: status,
+    );
+    return _buildOverview();
   }
 
   @override
-  Future<AdminLeadFinderConfigData> validateLeadFinderKey({
+  Future<AdminLeadFinderConfigData> validateUserLeadFinderKey(
+    String userId, {
     String? apiKey,
   }) async {
-    return updateLeadFinderConfig(
+    final prev = _userConfigs[userId];
+    return updateUserLeadFinderKey(
+      userId,
       apiKey: apiKey,
-      isEnabled: _cfg.isEnabled,
-      allowAllUsers: _cfg.allowAllUsers,
-      allowedUserEmails: _cfg.allowedUserEmails,
+      isEnabled: prev?.isEnabled ?? true,
+      validateConnection: true,
     );
   }
 
   @override
   Future<({String message, AdminLeadFinderConfigData config})>
-      triggerLeadFinderSync() async {
-    _cfg = AdminLeadFinderConfigData(
-      isEnabled: _cfg.isEnabled,
-      hasApiKey: true,
-      apiKeyMasked: _cfg.apiKeyMasked,
+      triggerUserLeadFinderSync(String userId) async {
+    final prev = _userConfigs[userId]!;
+    _userConfigs[userId] = AdminUserLeadFinderKeyItem(
+      userId: prev.userId,
+      userFullName: prev.userFullName,
+      userEmail: prev.userEmail,
+      userIsActive: prev.userIsActive,
+      hasApiKey: prev.hasApiKey,
+      apiKeyMasked: prev.apiKeyMasked,
+      isEnabled: prev.isEnabled,
       connectionStatus: 'connected',
       lastSyncedAt: DateTime.utc(2026, 12, 21, 10, 30),
-      cachedLeadsCount: 100,
+      syncedLeadsCount: 100,
     );
-    return (message: 'Synchronized 100 leads from LeadFinderAgent.', config: _cfg);
+    final uIdx = _users.indexWhere((u) => u.id == userId);
+    _users[uIdx] = _users[uIdx].copyWith(leadfinderLeadsCount: 100);
+    return (
+      message: 'Synchronized 100 leads for ${prev.userEmail}.',
+      config: _buildOverview(),
+    );
+  }
+
+  @override
+  Future<AdminLeadFinderConfigData> deleteUserLeadFinderKey(
+    String userId,
+  ) async {
+    _userConfigs.remove(userId);
+    final uIdx = _users.indexWhere((u) => u.id == userId);
+    if (uIdx >= 0) {
+      _users[uIdx] = _users[uIdx].copyWith(
+        hasLeadfinderAccess: false,
+        leadfinderApiKeyMasked: '',
+        leadfinderConnectionStatus: 'not_configured',
+      );
+    }
+    return _buildOverview();
   }
 }
 
@@ -349,8 +428,12 @@ class _SilentTileProvider extends TileProvider {
 
 void main() {
   testWidgets(
-    "Admin LeadFinderAgent's Leads Access configures key, status badges, and triggers sync",
+    "Admin LeadFinderAgent's Leads Access assigns per-user API keys, displays mappings, and syncs",
     (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(540, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final storage = _MemStorage();
       final adminProvider = AdminProvider(
         repository: _FakeAdminRepository(storage),
@@ -370,18 +453,26 @@ void main() {
       expect(find.text('Not Configured'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).first, 'aix_valid_key_1234');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save & Validate'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save & Validate'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Connected'), findsOneWidget);
+      expect(find.text('Connected'), findsWidgets);
+      expect(find.text('aix_••••1234'), findsOneWidget);
 
       ScaffoldMessenger.of(tester.element(find.byType(AdminLeadFinderAccessView)))
           .hideCurrentSnackBar();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Sync Leads Now'));
-      await tester.tap(find.text('Sync Leads Now'));
+      await tester.ensureVisible(find.text('Sync Leads').first);
       await tester.pumpAndSettle();
-      expect(find.text('Cached Leads: 100'), findsOneWidget);
+      await tester.tap(find.text('Sync Leads').first);
+      await tester.pumpAndSettle();
+      expect(find.text('100 leads'), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('Synced Leads: 100'), findsOneWidget);
     },
   );
 
@@ -594,8 +685,12 @@ void main() {
   );
 
   testWidgets(
-    'Admin selects authorized users via dropdown and manages access on Users page',
+    'Admin assigns distinct per-user API keys via dropdown and manages access on Users page',
     (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(540, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
       final storage = _MemStorage();
       final adminRepo = _FakeAdminRepository(storage);
       final adminProvider = AdminProvider(repository: adminRepo);
@@ -610,27 +705,39 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, 'aix_valid_key_1234');
-      // Toggle off "Allow All Active Users" to reveal the user dropdown
-      final allowAllSwitch = find.text('Allow All Active Users');
-      await tester.ensureVisible(allowAllSwitch);
-      await tester.tap(allowAllSwitch);
+      // Configure u1 (initially selected in dropdown)
+      await tester.enterText(find.byType(TextField).first, 'aix_valid_u1_1234');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save & Validate'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save & Validate'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Select User to Grant Access'), findsOneWidget);
+      // Now switch dropdown to u2 (Kiran Patel)
+      await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Ritesh Gajjar (ritesh@example.com)').last);
+      await tester.tap(find.textContaining('Kiran Patel (kiran@example.com)').last);
       await tester.pumpAndSettle();
-      expect(find.byType(InputChip), findsOneWidget);
 
+      await tester.enterText(find.byType(TextField).first, 'aix_valid_u2_5678');
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Save & Validate'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save & Validate'));
       await tester.pumpAndSettle();
-      expect(adminRepo._cfg.allowedUserEmails, ['ritesh@example.com']);
 
-      // Now open AdminUsersView and verify LeadFinder access badges & toggle
+      // Both users' distinct masked keys appear on the Admin LeadFinder page
+      await tester.ensureVisible(find.text('aix_••••1234'));
+      await tester.pumpAndSettle();
+      expect(find.text('aix_••••1234'), findsOneWidget);
+      await tester.ensureVisible(find.text('aix_••••5678'));
+      await tester.pumpAndSettle();
+      expect(find.text('aix_••••5678'), findsOneWidget);
+
+      // Now open AdminUsersView and verify per-user masked keys & Disable/Enable controls
       await tester.pumpWidget(
         ChangeNotifierProvider<AdminProvider>.value(
           value: adminProvider,
@@ -641,14 +748,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('LeadFinder API Access'), findsOneWidget);
-      expect(find.text('No LeadFinder Access'), findsOneWidget);
+      expect(find.text('aix_••••1234'), findsOneWidget);
+      expect(find.text('aix_••••5678'), findsOneWidget);
+      expect(find.text('LeadFinder API Access'), findsNWidgets(2));
       expect(find.text('2 LeadFinder leads'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Grant LeadFinder').first);
-      await tester.tap(find.text('Grant LeadFinder').first);
+      await tester.ensureVisible(find.text('Disable LeadFinder').first);
       await tester.pumpAndSettle();
-      expect(find.text('LeadFinder API Access'), findsNWidgets(2));
+      await tester.tap(find.text('Disable LeadFinder').first);
+      await tester.pumpAndSettle();
+      expect(find.text('LeadFinder Disabled'), findsOneWidget);
+      expect(find.text('Enable LeadFinder'), findsOneWidget);
     },
   );
 
