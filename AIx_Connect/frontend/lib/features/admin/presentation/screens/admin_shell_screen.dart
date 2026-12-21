@@ -5,6 +5,7 @@ import '../../../../core/constants/app_assets.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../providers/admin_provider.dart';
 import 'admin_leadfinder_view.dart';
 import 'admin_management_views.dart';
@@ -39,6 +40,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
   AdminSection _section = AdminSection.dashboard;
 
   Future<void> _logout() async {
+    resetUserSessionProviders(context);
     await context.read<AuthProvider>().logout();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(

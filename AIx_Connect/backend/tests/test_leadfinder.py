@@ -326,7 +326,7 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
 
     _patch_upstream_httpx(monkeypatch, _paginated_handler)
 
-    # Configure with specific allowed user email
+    # Configure with specific allowed user email -> also warms cache on save
     cfg_res = await client.put(
         "/api/v1/admin/integrations/leadfinder",
         json={
@@ -339,16 +339,25 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     )
     assert cfg_res.status_code == 200
     assert cfg_res.json()["connection_status"] == "connected"
+    assert cfg_res.json()["cached_leads_count"] == 4
+    assert cfg_res.json()["last_synced_at"] is not None
 
-    # Admin manual sync populates shared cache
+    # Events alerts endpoint used by Home Dashboard must return 200 (not 400)
+    alerts_res = await client.get(
+        "/api/v1/events/alerts",
+        headers=user_allowed["headers"],
+    )
+    assert alerts_res.status_code == 200
+    assert isinstance(alerts_res.json()["items"], list)
+
+    # Admin manual sync refreshes shared cache idempotently
     admin_sync = await client.post(
         "/api/v1/admin/integrations/leadfinder/sync",
         headers=admin["headers"],
     )
     assert admin_sync.status_code == 200
     assert admin_sync.json()["summary"]["total_fetched"] == 4
-    assert admin_sync.json()["summary"]["imported_count"] == 4
-    assert admin_sync.json()["summary"]["geocoded_count"] == 1
+    assert admin_sync.json()["summary"]["skipped_count"] == 4
     assert len(geocode_calls) == 1
 
     # Unauthorized user blocked

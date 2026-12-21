@@ -25,6 +25,31 @@ LeadFinderProvider? readLeadFinderProviderSafely(BuildContext context) {
   }
 }
 
+/// Clears cached user-scoped provider data on logout/user switch so a new
+/// login always fetches fresh data for that account.
+void resetUserSessionProviders(BuildContext context) {
+  try {
+    context.read<DashboardProvider>().reset();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    context.read<ContactsProvider>().reset();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    context.read<MapProvider>().reset();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    context.read<LeadFinderProvider>().reset();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+}
+
 /// Triggers LeadFinderAgent synchronization, refreshes Dashboard, Contacts,
 /// and Map providers, displays feedback, and optionally switches to the Map tab.
 Future<bool> triggerLeadFinderLeadsSync(

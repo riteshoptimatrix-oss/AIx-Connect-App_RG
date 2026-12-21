@@ -207,4 +207,18 @@ class ContactsProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  void reset() {
+    _contacts = const [];
+    _isLoading = false;
+    _isSaving = false;
+    _isImporting = false;
+    _isExporting = false;
+    _hasLoaded = false;
+    _sessionExpired = false;
+    _errorMessage = null;
+    _searchQuery = '';
+    _leadSourceFilter = 'all';
+    notifyListeners();
+  }
 }

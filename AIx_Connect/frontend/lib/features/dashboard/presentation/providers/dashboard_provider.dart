@@ -207,4 +207,22 @@ class DashboardProvider extends ChangeNotifier {
   Future<EndpointResult<bool>> importContacts() {
     return repository.importContacts();
   }
+
+  void reset() {
+    _isLoading = false;
+    _hasLoaded = false;
+    _errorMessage = null;
+    _sessionExpired = false;
+    _summary = null;
+    _leads = const [];
+    _connectingLeadIds.clear();
+    _meetings = const [];
+    _events = const [];
+    _recentContacts = const [];
+    _areas = const [];
+    _searchQuery = '';
+    _searchError = null;
+    _searchResults = const [];
+    notifyListeners();
+  }
 }

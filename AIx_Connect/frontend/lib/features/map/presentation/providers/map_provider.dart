@@ -699,4 +699,28 @@ class MapProvider extends ChangeNotifier {
       );
     }
   }
+
+  void reset() {
+    _allContacts = const [];
+    _availableAreas = const [];
+    _availablePlots = const [];
+    _isLoading = false;
+    _isEnriching = false;
+    _hasLoaded = false;
+    _sessionExpired = false;
+    _errorMessage = null;
+    _locatingContactId = null;
+    _selectedArea = null;
+    _selectedPlot = null;
+    _searchQuery = '';
+    _filterWithinRadius = false;
+    _filterNetworkOnly = false;
+    _selectedContact = null;
+    _sharedLeadContact = null;
+    _askOverlayContacts = const [];
+    _askNetworkResponse = null;
+    _hasAskedNetwork = false;
+    _askNetworkQuery = '';
+    notifyListeners();
+  }
 }

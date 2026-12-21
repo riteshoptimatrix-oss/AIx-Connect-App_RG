@@ -1009,6 +1009,9 @@ class LeadFinderService:
             }
         )
 
+        synced_at = existing.get("last_synced_at") if existing else None
+        last_sync_summary = existing.get("last_sync_summary") if existing else None
+
         if not encrypted_key:
             conn_status = "not_configured"
             last_error = "API key has not been configured yet." if payload.is_enabled else ""
@@ -1019,8 +1022,29 @@ class LeadFinderService:
             validated_at = existing.get("last_validated_at") if existing else None
         elif payload.validate_connection:
             plaintext = decrypt_api_key(encrypted_key)
-            conn_status, last_error = await self._validate_key_live(plaintext)
+            conn_status, last_error, leads_fetched, invalid_count = (
+                await self._validate_and_fetch_live(plaintext)
+            )
             validated_at = now
+            if conn_status == "connected":
+                try:
+                    geocoded_now = await self._resolve_missing_coordinates_with_cache(
+                        leads_fetched
+                    )
+                    imported, updated, skipped = await self._upsert_cache(
+                        leads_fetched, now
+                    )
+                    synced_at = now
+                    last_sync_summary = LeadFinderSyncSummary(
+                        total_fetched=len(leads_fetched) + invalid_count,
+                        imported_count=imported,
+                        updated_count=updated,
+                        skipped_count=skipped,
+                        geocoded_count=geocoded_now,
+                        invalid_count=invalid_count,
+                    ).model_dump()
+                except Exception as exc:
+                    logger.warning("Initial cache warm on config save skipped: %s", exc)
         else:
             conn_status = str(
                 (existing or {}).get("connection_status") or "connected"
@@ -1038,6 +1062,8 @@ class LeadFinderService:
             "connection_status": conn_status,
             "last_error": last_error,
             "last_validated_at": validated_at,
+            "last_synced_at": synced_at,
+            "last_sync_summary": last_sync_summary,
             "updated_by": admin.id,
             "updated_at": now,
         }
@@ -1068,12 +1094,18 @@ class LeadFinderService:
         )
         return await self.get_admin_config()
 
-    async def _validate_key_live(self, api_key: str) -> Tuple[str, str]:
+    async def _validate_and_fetch_live(
+        self, api_key: str
+    ) -> Tuple[str, str, List[Dict[str, Any]], int]:
         try:
-            await self.fetch_leads_from_upstream(api_key)
-            return "connected", ""
+            leads, invalid_count = await self.fetch_leads_from_upstream(api_key)
+            return "connected", "", leads, invalid_count
         except LeadFinderClientError as exc:
-            return exc.connection_status, exc.message
+            return exc.connection_status, exc.message, [], 0
+
+    async def _validate_key_live(self, api_key: str) -> Tuple[str, str]:
+        conn_status, msg, _, _ = await self._validate_and_fetch_live(api_key)
+        return conn_status, msg
 
     async def validate_admin_key(
         self,

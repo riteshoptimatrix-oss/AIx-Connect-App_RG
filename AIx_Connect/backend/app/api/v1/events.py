@@ -102,6 +102,41 @@ async def list_events(
 
 
 @router.get(
+    "/alerts",
+    status_code=status.HTTP_200_OK,
+    summary="List event alerts for the Home Dashboard",
+)
+async def list_event_alerts(
+    limit: int = Query(default=10, ge=1, le=50),
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> Dict[str, Any]:
+    current_user, _ = session
+    res = await _service(db).list_discoverable_events(
+        viewer_id=current_user.id,
+        has_coordinates_only=False,
+        limit=limit,
+    )
+    items = []
+    for ev in res.items:
+        date_label = (
+            ev.start_at.strftime("%Y-%m-%d %H:%M")
+            if ev.start_at is not None
+            else None
+        )
+        items.append(
+            {
+                "id": ev.id,
+                "title": ev.title,
+                "category": "event",
+                "description": ev.description or ev.location_text or f"By {ev.creator_name}",
+                "date_label": date_label,
+            }
+        )
+    return {"items": items}
+
+
+@router.get(
     "/{event_id}",
     response_model=EventItem,
     status_code=status.HTTP_200_OK,

@@ -11,6 +11,7 @@ import '../../../auth/presentation/screens/forgot_password_screen.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../connections/presentation/providers/connections_provider.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../widgets/business_profile_widgets.dart';
 
@@ -293,6 +294,7 @@ class _ProfilePageState extends State<ProfilePage> {
     try {
       context.read<ConnectionsProvider>().disconnectRealtime();
     } catch (_) {}
+    resetUserSessionProviders(context);
     await context.read<AuthProvider>().logout();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(

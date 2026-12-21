@@ -74,4 +74,14 @@ class LeadFinderProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  void reset() {
+    _status = null;
+    _isLoadingStatus = false;
+    _isSyncing = false;
+    _sessionExpired = false;
+    _errorMessage = null;
+    _lastSyncResult = null;
+    notifyListeners();
+  }
 }

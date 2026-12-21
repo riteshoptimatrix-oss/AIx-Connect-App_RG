@@ -20,6 +20,7 @@ import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../events/data/models/event_models.dart';
 import '../../../events/presentation/providers/events_provider.dart';
 import '../../../events/presentation/screens/event_detail_page.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../media/data/models/company_media_models.dart';
 import '../../../media/presentation/widgets/company_media_widgets.dart';
 import '../../../qr/presentation/screens/qr_scanner_page.dart';
@@ -992,6 +993,8 @@ class _MapPageState extends State<MapPage> {
     final center = provider.initialMapCenter;
     final selected = provider.selectedContact;
     final mapEvents = _watchMapEventsSafely(context);
+    final lfProvider = watchLeadFinderProviderSafely(context);
+    final isSyncingLeads = lfProvider?.isSyncing ?? false;
     final circlePoints = userPos != null
         ? MapProvider.buildGeodesicCircle(
             userPos,
@@ -1113,6 +1116,40 @@ class _MapPageState extends State<MapPage> {
                 onPressed: () => _openAddContact(provider),
                 child: const Icon(Icons.person_add_alt_1_rounded),
               ),
+              if (lfProvider != null) ...[
+                const SizedBox(height: 8),
+                ActionChip(
+                  backgroundColor: AppColors.surfaceWhite,
+                  avatar: isSyncingLeads
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.travel_explore_rounded,
+                          size: 16,
+                          color: AppColors.magentaRose,
+                        ),
+                  label: Text(
+                    isSyncingLeads ? 'Syncing...' : "LeadFinderAgent's Leads",
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  onPressed: isSyncingLeads
+                      ? null
+                      : () async {
+                          final ok = await triggerLeadFinderLeadsSync(context);
+                          if (ok && mounted) {
+                            _hasAutoFittedPins = false;
+                            _fitPinsAndUser(context.read<MapProvider>());
+                          }
+                        },
+                ),
+              ],
               if (provider.isManualLocation) ...[
                 const SizedBox(height: 8),
                 ActionChip(
