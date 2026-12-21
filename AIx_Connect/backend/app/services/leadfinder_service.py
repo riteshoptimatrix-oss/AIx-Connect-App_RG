@@ -36,13 +36,223 @@ from app.schemas.leadfinder import (
 from app.schemas.scan_card import ScannedContactResponse
 from app.services.activity_log_service import log_activity
 from app.services.location_service import (
+    _find_installed_chromium_executable,
     extract_plot_and_area,
     geocode_with_nominatim_detailed,
+    resolve_contact_location,
 )
 
 logger = logging.getLogger("aix_connect.leadfinder")
 
 PROVIDER_NAME = "leadfinder_agent"
+_DEFAULT_RESOLVE_CONTACT_LOCATION = resolve_contact_location
+_leadfinder_enrichment_tasks: Dict[str, asyncio.Task[Any]] = {}
+
+
+async def cancel_leadfinder_enrichment_tasks() -> None:
+    """Cancel and await all running LeadFinder background Playwright enrichment tasks."""
+    tasks = [t for t in _leadfinder_enrichment_tasks.values() if not t.done()]
+    if not tasks:
+        _leadfinder_enrichment_tasks.clear()
+        return
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    _leadfinder_enrichment_tasks.clear()
+
+
+async def _run_leadfinder_enrichment_job(
+    db: AsyncIOMotorDatabase,
+    *,
+    user_id: str,
+    candidates: List[Dict[str, Any]],
+) -> None:
+    """
+    Sequentially resolve canonical Google Maps links and missing coordinates
+    one-by-one using Playwright (gemini.google.com + Google Maps fallback)
+    and HTTP geocoding, persisting updates per lead to MongoDB.
+    """
+    contacts_col = db["contacts"]
+    cache_col = db["leadfinder_leads_cache"]
+    geo_col = db["geocode_cache"]
+    jobs_col = db["leadfinder_enrichment_jobs"]
+
+    completed = 0
+    updated = 0
+    error_message: Optional[str] = None
+    has_playwright = (
+        resolve_contact_location is not _DEFAULT_RESOLVE_CONTACT_LOCATION
+        or _find_installed_chromium_executable() is not None
+    )
+    if not has_playwright:
+        error_message = (
+            "Playwright Chromium browser binary is not installed on the server; "
+            "using HTTP address geocoding only."
+        )
+
+    try:
+        for doc in candidates:
+            lead_label = str(doc.get("full_name") or doc.get("company") or "").strip()
+            await jobs_col.update_one(
+                {"user_id": user_id},
+                {
+                    "$set": {
+                        "current_lead": lead_label[:120],
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+
+            try:
+                orig_lat = doc.get("latitude")
+                orig_lng = doc.get("longitude")
+                has_orig_coords = orig_lat is not None and orig_lng is not None
+                orig_src = str(doc.get("location_source") or "").strip().lower()
+                orig_url = str(doc.get("map_url") or "").strip()
+
+                probe = dict(doc)
+                # Clear generic search/?api=1&query=... URL in probe so Playwright resolves
+                # the canonical /maps/place/ URL via Gemini / Google Maps when available.
+                if "/maps/place/" not in orig_url:
+                    probe["map_url"] = ""
+
+                result = await resolve_contact_location(
+                    probe,
+                    run_nominatim=True,
+                    run_playwright=has_playwright,
+                    force=False,
+                )
+
+                patch: Dict[str, Any] = {}
+                new_area = str(result.get("area") or "").strip()
+                new_plot = str(result.get("plot_no") or "").strip()
+                new_url = str(result.get("map_url") or "").strip()
+                new_lat = result.get("latitude")
+                new_lng = result.get("longitude")
+                new_prec = str(result.get("location_precision") or "").strip()
+                new_src = str(result.get("location_source") or "").strip()
+
+                if new_area and not str(doc.get("area") or "").strip():
+                    patch["area"] = new_area
+                if new_plot and not str(doc.get("plot_no") or "").strip():
+                    patch["plot_no"] = new_plot
+
+                if new_url and ("/maps/place/" in new_url or not orig_url):
+                    patch["map_url"] = new_url
+
+                # Never degrade already verified coordinates from LeadFinder API,
+                # but fill missing coords or upgrade non-LeadFinder coarse coords.
+                coords_valid = (
+                    isinstance(new_lat, (int, float))
+                    and isinstance(new_lng, (int, float))
+                )
+                if coords_valid and (not has_orig_coords or orig_src != "leadfinder_api"):
+                    patch["latitude"] = float(new_lat)
+                    patch["longitude"] = float(new_lng)
+                    patch["location_precision"] = new_prec or "exact"
+                    patch["location_source"] = new_src or "google_maps_playwright"
+                    patch["geocode_attempted"] = True
+                    if not patch.get("map_url") and not orig_url:
+                        patch["map_url"] = (
+                            f"https://www.google.com/maps/search/?api=1&query="
+                            f"{float(new_lat)},{float(new_lng)}"
+                        )
+
+                if patch:
+                    now = datetime.now(timezone.utc)
+                    patch["updated_at"] = now
+                    await contacts_col.update_one({"_id": doc["_id"]}, {"$set": patch})
+                    ext_id = str(doc.get("external_lead_id") or "").strip()
+                    if ext_id:
+                        cache_patch = {
+                            k: v
+                            for k, v in patch.items()
+                            if k
+                            in {
+                                "latitude",
+                                "longitude",
+                                "map_url",
+                                "location_precision",
+                                "location_source",
+                                "area",
+                                "plot_no",
+                                "updated_at",
+                            }
+                        }
+                        if cache_patch:
+                            await cache_col.update_one(
+                                {"external_lead_id": ext_id},
+                                {"$set": cache_patch},
+                            )
+                    addr_key = str(doc.get("address") or "").strip().lower()
+                    if (
+                        addr_key
+                        and "latitude" in patch
+                        and "longitude" in patch
+                    ):
+                        await geo_col.update_one(
+                            {"address_key": addr_key},
+                            {
+                                "$set": {
+                                    "address_key": addr_key,
+                                    "found": True,
+                                    "latitude": patch["latitude"],
+                                    "longitude": patch["longitude"],
+                                    "precision": patch.get("location_precision", "exact"),
+                                    "source": patch.get("location_source", "playwright"),
+                                    "updated_at": now,
+                                }
+                            },
+                            upsert=True,
+                        )
+                    updated += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "LeadFinder enrichment skipped for lead '%s': %s",
+                    doc.get("external_lead_id") or doc.get("_id"),
+                    exc,
+                )
+
+            completed += 1
+            await jobs_col.update_one(
+                {"user_id": user_id},
+                {
+                    "$set": {
+                        "completed": completed,
+                        "updated": updated,
+                        "error": error_message,
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+            await asyncio.sleep(0.05)
+    except asyncio.CancelledError:
+        error_message = error_message or "Enrichment cancelled during server shutdown."
+        raise
+    finally:
+        current_task = _leadfinder_enrichment_tasks.get(user_id)
+        if current_task is asyncio.current_task():
+            _leadfinder_enrichment_tasks.pop(user_id, None)
+        try:
+            now = datetime.now(timezone.utc)
+            await jobs_col.update_one(
+                {"user_id": user_id},
+                {
+                    "$set": {
+                        "in_progress": False,
+                        "completed": completed,
+                        "updated": updated,
+                        "current_lead": "",
+                        "error": error_message,
+                        "updated_at": now,
+                        "finished_at": now,
+                    }
+                },
+            )
+        except Exception:
+            pass
 _PLUS_CODE_PREFIX_RE = re.compile(r"^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}[\s,]+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _MAX_PAGES_PER_SYNC = 250
@@ -314,6 +524,7 @@ class LeadFinderService:
         self.sync_logs = db["leadfinder_sync_logs"]
         self.geocode_cache = db["geocode_cache"]
         self.contacts = db["contacts"]
+        self.enrichment_jobs = db["leadfinder_enrichment_jobs"]
 
     async def _get_config_doc(self) -> Optional[Dict[str, Any]]:
         return await self.configs.find_one({"provider": PROVIDER_NAME})
@@ -1302,6 +1513,89 @@ class LeadFinderService:
             return True, ""
         return False, "Your account is not authorized to access LeadFinderAgent leads."
 
+    async def _enqueue_user_playwright_enrichment(
+        self, *, user_id: str
+    ) -> int:
+        """
+        Queue sequential background Playwright/Gemini + HTTP geocoding enrichment
+        for LeadFinder leads missing coordinates or canonical /maps/place/ links.
+        """
+        settings = get_settings()
+        is_mocked = resolve_contact_location is not _DEFAULT_RESOLVE_CONTACT_LOCATION
+        if not settings.PLAYWRIGHT_LOCATION_ENABLED and not is_mocked:
+            return 0
+
+        existing_task = _leadfinder_enrichment_tasks.get(user_id)
+        if existing_task is not None and not existing_task.done():
+            job_doc = await self.enrichment_jobs.find_one({"user_id": user_id})
+            if job_doc:
+                return max(
+                    0,
+                    int(job_doc.get("total") or 0) - int(job_doc.get("completed") or 0),
+                )
+            return 0
+
+        candidates: List[Dict[str, Any]] = []
+        async for cdoc in self.contacts.find(
+            {"user_id": user_id, "lead_source": LEAD_SOURCE_LEADFINDER}
+        ):
+            addr = str(cdoc.get("address") or "").strip()
+            area = str(cdoc.get("area") or "").strip()
+            if not addr and not area:
+                continue
+            has_coords = (
+                cdoc.get("latitude") is not None and cdoc.get("longitude") is not None
+            )
+            map_url = str(cdoc.get("map_url") or "").strip()
+            if not has_coords or "/maps/place/" not in map_url:
+                candidates.append(cdoc)
+
+        if not candidates:
+            return 0
+
+        # Prioritize leads completely missing coordinates first, then canonical map links.
+        candidates.sort(
+            key=lambda d: (
+                0
+                if (d.get("latitude") is None or d.get("longitude") is None)
+                else 1
+            )
+        )
+        candidates = candidates[:200]
+
+        now = datetime.now(timezone.utc)
+        first_label = str(
+            candidates[0].get("full_name") or candidates[0].get("company") or ""
+        ).strip()
+        await self.enrichment_jobs.update_one(
+            {"user_id": user_id},
+            {
+                "$set": {
+                    "user_id": user_id,
+                    "in_progress": True,
+                    "total": len(candidates),
+                    "completed": 0,
+                    "updated": 0,
+                    "current_lead": first_label[:120],
+                    "error": None,
+                    "started_at": now,
+                    "updated_at": now,
+                    "finished_at": None,
+                }
+            },
+            upsert=True,
+        )
+        task = asyncio.create_task(
+            _run_leadfinder_enrichment_job(
+                self.db,
+                user_id=user_id,
+                candidates=candidates,
+            ),
+            name=f"leadfinder-enrichment:{user_id}",
+        )
+        _leadfinder_enrichment_tasks[user_id] = task
+        return len(candidates)
+
     async def get_user_status(
         self, user: UserResponse
     ) -> UserLeadFinderStatusResponse:
@@ -1309,6 +1603,37 @@ class LeadFinderService:
         user_leads_count = await self.contacts.count_documents(
             {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
         )
+        job_doc = await self.enrichment_jobs.find_one({"user_id": user.id})
+        active_task = _leadfinder_enrichment_tasks.get(user.id)
+        task_running = active_task is not None and not active_task.done()
+        enrichment_in_progress = bool(
+            job_doc and job_doc.get("in_progress") and task_running
+        )
+        if job_doc and job_doc.get("in_progress") and not task_running:
+            await self.enrichment_jobs.update_one(
+                {"user_id": user.id},
+                {
+                    "$set": {
+                        "in_progress": False,
+                        "current_lead": "",
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+
+        enrichment_fields: Dict[str, Any] = {
+            "enrichment_in_progress": enrichment_in_progress,
+            "enrichment_total": int(job_doc.get("total") or 0) if job_doc else 0,
+            "enrichment_completed": int(job_doc.get("completed") or 0) if job_doc else 0,
+            "enrichment_updated": int(job_doc.get("updated") or 0) if job_doc else 0,
+            "enrichment_current_lead": (
+                str(job_doc.get("current_lead") or "")
+                if (job_doc and enrichment_in_progress)
+                else ""
+            ),
+            "enrichment_error": job_doc.get("error") if job_doc else None,
+        }
+
         if doc is None or not doc.get("api_key_encrypted"):
             return UserLeadFinderStatusResponse(
                 is_enabled=False,
@@ -1317,6 +1642,7 @@ class LeadFinderService:
                 connection_status="not_configured",
                 user_leads_count=user_leads_count,
                 message="LeadFinderAgent integration is not configured yet.",
+                **enrichment_fields,
             )
 
         is_enabled = bool(doc.get("is_enabled", False))
@@ -1332,6 +1658,7 @@ class LeadFinderService:
             last_synced_at=doc.get("last_synced_at"),
             user_leads_count=user_leads_count,
             message=msg,
+            **enrichment_fields,
         )
 
     async def sync_for_user(
@@ -1427,6 +1754,9 @@ class LeadFinderService:
             total_user_leads = await self.contacts.count_documents(
                 {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
             )
+            enrichment_queued_count = await self._enqueue_user_playwright_enrichment(
+                user_id=user.id
+            )
             return UserLeadFinderSyncResponse(
                 success=True,
                 message=(
@@ -1440,6 +1770,7 @@ class LeadFinderService:
                 geocoded_count=geocoded_now,
                 invalid_count=invalid_count,
                 total_user_leads=total_user_leads,
+                enrichment_queued_count=enrichment_queued_count,
                 synced_at=now,
                 items=synced_items,
             )

@@ -8,6 +8,12 @@ class UserLeadFinderStatus {
     this.connectionStatus = 'not_configured',
     this.lastSyncedAt,
     this.userLeadsCount = 0,
+    this.enrichmentInProgress = false,
+    this.enrichmentTotal = 0,
+    this.enrichmentCompleted = 0,
+    this.enrichmentUpdated = 0,
+    this.enrichmentCurrentLead = '',
+    this.enrichmentError,
     this.message = '',
   });
 
@@ -17,6 +23,12 @@ class UserLeadFinderStatus {
   final String connectionStatus;
   final DateTime? lastSyncedAt;
   final int userLeadsCount;
+  final bool enrichmentInProgress;
+  final int enrichmentTotal;
+  final int enrichmentCompleted;
+  final int enrichmentUpdated;
+  final String enrichmentCurrentLead;
+  final String? enrichmentError;
   final String message;
 
   factory UserLeadFinderStatus.fromJson(Map<String, dynamic> json) {
@@ -30,6 +42,13 @@ class UserLeadFinderStatus {
           ? DateTime.tryParse(json['last_synced_at'] as String)
           : null,
       userLeadsCount: (json['user_leads_count'] as num?)?.toInt() ?? 0,
+      enrichmentInProgress: json['enrichment_in_progress'] as bool? ?? false,
+      enrichmentTotal: (json['enrichment_total'] as num?)?.toInt() ?? 0,
+      enrichmentCompleted: (json['enrichment_completed'] as num?)?.toInt() ?? 0,
+      enrichmentUpdated: (json['enrichment_updated'] as num?)?.toInt() ?? 0,
+      enrichmentCurrentLead:
+          (json['enrichment_current_lead'] ?? '').toString(),
+      enrichmentError: json['enrichment_error']?.toString(),
       message: (json['message'] ?? '').toString(),
     );
   }
@@ -46,6 +65,7 @@ class UserLeadFinderSyncResult {
     this.geocodedCount = 0,
     this.invalidCount = 0,
     this.totalUserLeads = 0,
+    this.enrichmentQueuedCount = 0,
     this.syncedAt,
     this.items = const [],
   });
@@ -59,6 +79,7 @@ class UserLeadFinderSyncResult {
   final int geocodedCount;
   final int invalidCount;
   final int totalUserLeads;
+  final int enrichmentQueuedCount;
   final DateTime? syncedAt;
   final List<SavedScannedContact> items;
 
@@ -74,6 +95,8 @@ class UserLeadFinderSyncResult {
       geocodedCount: (json['geocoded_count'] as num?)?.toInt() ?? 0,
       invalidCount: (json['invalid_count'] as num?)?.toInt() ?? 0,
       totalUserLeads: (json['total_user_leads'] as num?)?.toInt() ?? 0,
+      enrichmentQueuedCount:
+          (json['enrichment_queued_count'] as num?)?.toInt() ?? 0,
       syncedAt: json['synced_at'] is String
           ? DateTime.tryParse(json['synced_at'] as String)
           : null,

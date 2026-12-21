@@ -17,6 +17,7 @@ class AdminRepository {
     String query = '',
     String userType = '',
     bool? isActive,
+    int? limit,
   }) async {
     final params = <String, String>{};
     if (query.trim().isNotEmpty) params['q'] = query.trim();
@@ -24,6 +25,7 @@ class AdminRepository {
       params['user_type'] = userType;
     }
     if (isActive != null) params['is_active'] = isActive ? 'true' : 'false';
+    if (limit != null) params['limit'] = limit.toString();
     final qs = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
     final json = await apiClient.get('/admin/users$qs', requiresAuth: true);
     final raw = json['items'];
@@ -46,6 +48,19 @@ class AdminRepository {
     final json = await apiClient.patch(
       '/admin/users/$encoded/status',
       body: {'is_active': isActive},
+      requiresAuth: true,
+    );
+    return AdminUserListItem.fromJson(json);
+  }
+
+  Future<AdminUserListItem> updateUserLeadfinderAccess(
+    String userId, {
+    required bool hasAccess,
+  }) async {
+    final encoded = Uri.encodeComponent(userId);
+    final json = await apiClient.patch(
+      '/admin/users/$encoded/leadfinder-access',
+      body: {'has_access': hasAccess},
       requiresAuth: true,
     );
     return AdminUserListItem.fromJson(json);

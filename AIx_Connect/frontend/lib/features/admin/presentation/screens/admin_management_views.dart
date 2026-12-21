@@ -18,6 +18,7 @@ class _AdminUsersViewState extends State<AdminUsersView> {
   final _searchCtrl = TextEditingController();
   String _userType = 'all';
   bool? _isActiveFilter;
+  bool _leadfinderOnly = false;
 
   @override
   void initState() {
@@ -43,6 +44,9 @@ class _AdminUsersViewState extends State<AdminUsersView> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AdminProvider>();
+    final visibleUsers = _leadfinderOnly
+        ? provider.users.where((u) => u.hasLeadfinderAccess).toList()
+        : provider.users;
     return RefreshIndicator(
       onRefresh: () async => _load(),
       child: ListView(
@@ -92,12 +96,22 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                     },
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: const Text('LeadFinder Access'),
+                    selected: _leadfinderOnly,
+                    onSelected: (v) => setState(() => _leadfinderOnly = v),
+                  ),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 10),
           Text(
-            '${provider.usersTotal} user${provider.usersTotal == 1 ? '' : 's'}',
+            _leadfinderOnly
+                ? '${visibleUsers.length} user${visibleUsers.length == 1 ? '' : 's'} with LeadFinder API access'
+                : '${provider.usersTotal} user${provider.usersTotal == 1 ? '' : 's'}',
             style: const TextStyle(
               fontSize: 12.5,
               color: AppColors.textSecondary,
@@ -110,10 +124,10 @@ class _AdminUsersViewState extends State<AdminUsersView> {
               padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (provider.users.isEmpty)
+          else if (visibleUsers.isEmpty)
             const _AdminEmptyCard(message: 'No users match this filter.')
           else
-            ...provider.users.map(
+            ...visibleUsers.map(
               (u) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Material(
@@ -199,41 +213,129 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                             _TinyChip(label: '${u.contactsCount} contacts'),
                             _TinyChip(label: '${u.connectionsCount} connections'),
                             _TinyChip(label: '${u.mediaCount} media'),
+                            if (u.leadfinderLeadsCount > 0)
+                              _TinyChip(
+                                label: '${u.leadfinderLeadsCount} LeadFinder leads',
+                              ),
+                            if (u.role != 'admin')
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (u.hasLeadfinderAccess
+                                          ? AppColors.success
+                                          : AppColors.textSecondary)
+                                      .withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      u.hasLeadfinderAccess
+                                          ? Icons.travel_explore_rounded
+                                          : Icons.link_off_rounded,
+                                      size: 13,
+                                      color: u.hasLeadfinderAccess
+                                          ? AppColors.success
+                                          : AppColors.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      u.hasLeadfinderAccess
+                                          ? 'LeadFinder API Access'
+                                          : 'No LeadFinder Access',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: u.hasLeadfinderAccess
+                                            ? AppColors.success
+                                            : AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
                         if (u.role != 'admin') ...[
                           const SizedBox(height: 10),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final ok = await provider.toggleUserStatus(
-                                  u.id,
-                                  isActive: !u.isActive,
-                                );
-                                if (ok && context.mounted) {
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final targetAccess = !u.hasLeadfinderAccess;
+                                  final ok = await provider
+                                      .toggleUserLeadfinderAccess(
+                                    u.id,
+                                    hasAccess: targetAccess,
+                                  );
+                                  if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        !u.isActive
-                                            ? '${u.fullName} activated.'
-                                            : '${u.fullName} blocked.',
+                                        ok
+                                            ? (targetAccess
+                                                ? 'LeadFinder API access granted to ${u.fullName}.'
+                                                : 'LeadFinder API access revoked for ${u.fullName}.')
+                                            : (provider.errorMessage ??
+                                                'Could not update LeadFinder access.'),
                                       ),
+                                      backgroundColor:
+                                          ok ? AppColors.success : AppColors.error,
                                     ),
                                   );
-                                }
-                              },
-                              icon: Icon(
-                                u.isActive
-                                    ? Icons.block_rounded
-                                    : Icons.check_circle_outline_rounded,
-                                size: 16,
-                                color: u.isActive
-                                    ? AppColors.error
-                                    : AppColors.success,
+                                },
+                                icon: Icon(
+                                  u.hasLeadfinderAccess
+                                      ? Icons.key_off_rounded
+                                      : Icons.vpn_key_outlined,
+                                  size: 16,
+                                  color: u.hasLeadfinderAccess
+                                      ? AppColors.warning
+                                      : AppColors.indigoPrimary,
+                                ),
+                                label: Text(
+                                  u.hasLeadfinderAccess
+                                      ? 'Revoke LeadFinder'
+                                      : 'Grant LeadFinder',
+                                ),
                               ),
-                              label: Text(u.isActive ? 'Block' : 'Unblock'),
-                            ),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final ok = await provider.toggleUserStatus(
+                                    u.id,
+                                    isActive: !u.isActive,
+                                  );
+                                  if (ok && context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          !u.isActive
+                                              ? '${u.fullName} activated.'
+                                              : '${u.fullName} blocked.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                                icon: Icon(
+                                  u.isActive
+                                      ? Icons.block_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  size: 16,
+                                  color: u.isActive
+                                      ? AppColors.error
+                                      : AppColors.success,
+                                ),
+                                label: Text(u.isActive ? 'Block' : 'Unblock'),
+                              ),
+                            ],
                           ),
                         ],
                       ],

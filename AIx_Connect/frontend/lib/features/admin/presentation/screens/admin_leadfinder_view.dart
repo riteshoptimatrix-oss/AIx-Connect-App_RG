@@ -15,12 +15,12 @@ class AdminLeadFinderAccessView extends StatefulWidget {
 
 class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
   final TextEditingController _apiKeyCtrl = TextEditingController();
-  final TextEditingController _emailsCtrl = TextEditingController();
 
   bool _obscureKey = true;
   bool _isEnabled = false;
   bool _allowAllUsers = true;
   bool _initializedFromServer = false;
+  List<String> _selectedEmails = [];
 
   @override
   void initState() {
@@ -28,7 +28,10 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final provider = context.read<AdminProvider>();
-      await provider.loadLeadFinderConfig();
+      await Future.wait([
+        provider.loadLeadFinderConfig(),
+        provider.loadUsersForPicker(),
+      ]);
       if (mounted) {
         _syncFormFromConfig(provider.leadFinderConfig);
       }
@@ -38,7 +41,6 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
   @override
   void dispose() {
     _apiKeyCtrl.dispose();
-    _emailsCtrl.dispose();
     super.dispose();
   }
 
@@ -47,18 +49,14 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
     setState(() {
       _isEnabled = cfg.hasApiKey ? cfg.isEnabled : true;
       _allowAllUsers = cfg.allowAllUsers;
-      _emailsCtrl.text = cfg.allowedUserEmails.join(', ');
+      _selectedEmails = cfg.allowedUserEmails
+          .map((e) => e.trim().toLowerCase())
+          .where((e) => e.contains('@'))
+          .toSet()
+          .toList()
+        ..sort();
       _initializedFromServer = true;
     });
-  }
-
-  List<String> _parseEmails() {
-    return _emailsCtrl.text
-        .split(RegExp(r'[\s,;]+'))
-        .map((e) => e.trim().toLowerCase())
-        .where((e) => e.contains('@'))
-        .toSet()
-        .toList();
   }
 
   Color _statusColor(String status) {
@@ -125,13 +123,16 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
       apiKey: rawKey.isNotEmpty ? rawKey : null,
       isEnabled: _isEnabled,
       allowAllUsers: _allowAllUsers,
-      allowedUserEmails: _allowAllUsers ? const [] : _parseEmails(),
+      allowedUserEmails:
+          _allowAllUsers ? const [] : List<String>.from(_selectedEmails),
       validateConnection: true,
     );
     if (!mounted) return;
     if (ok) {
       _apiKeyCtrl.clear();
       _syncFormFromConfig(provider.leadFinderConfig);
+      await provider.loadUsersForPicker();
+      if (!mounted) return;
       final status = provider.leadFinderConfig?.connectionStatus ?? '';
       final isErr =
           status == 'invalid_api_key' || status == 'connection_failed';
@@ -206,7 +207,10 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
 
     return RefreshIndicator(
       onRefresh: () async {
-        await provider.loadLeadFinderConfig();
+        await Future.wait([
+          provider.loadLeadFinderConfig(),
+          provider.loadUsersForPicker(),
+        ]);
         if (mounted) _syncFormFromConfig(provider.leadFinderConfig);
       },
       child: ListView(
@@ -413,7 +417,7 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: const Text(
-                      'Turn off to restrict access to specific user emails',
+                      'Turn off to select specific authorized users from the dropdown',
                       style: TextStyle(fontSize: 12),
                     ),
                     value: _allowAllUsers,
@@ -422,15 +426,138 @@ class _AdminLeadFinderAccessViewState extends State<AdminLeadFinderAccessView> {
                         : (v) => setState(() => _allowAllUsers = v),
                   ),
                   if (!_allowAllUsers) ...[
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _emailsCtrl,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Authorized User Emails (comma separated)',
-                        hintText: 'user1@company.com, user2@company.com',
-                        prefixIcon: Icon(Icons.alternate_email_rounded),
-                      ),
+                    const SizedBox(height: 8),
+                    Builder(
+                      builder: (context) {
+                        final pickerUsers = provider.pickerUsers
+                            .where((u) => u.role != 'admin')
+                            .toList();
+                        final usersByEmail = <String, AdminUserListItem>{
+                          for (final u in pickerUsers)
+                            u.email.trim().toLowerCase(): u,
+                        };
+                        final availableUsers = pickerUsers
+                            .where(
+                              (u) =>
+                                  u.isActive &&
+                                  !_selectedEmails
+                                      .contains(u.email.trim().toLowerCase()),
+                            )
+                            .toList();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<String>(
+                                    key: ValueKey(_selectedEmails.join(',')),
+                                    initialValue: null,
+                                    isExpanded: true,
+                                    decoration: InputDecoration(
+                                      labelText: 'Select User to Grant Access',
+                                      hintText: provider.isLoadingPickerUsers &&
+                                              pickerUsers.isEmpty
+                                          ? 'Loading users...'
+                                          : availableUsers.isEmpty
+                                              ? 'All active users already added'
+                                              : 'Choose user from list',
+                                      prefixIcon: const Icon(
+                                        Icons.person_add_alt_1_outlined,
+                                      ),
+                                    ),
+                                    items: availableUsers
+                                        .map(
+                                          (u) => DropdownMenuItem<String>(
+                                            value: u.email.trim().toLowerCase(),
+                                            child: Text(
+                                              '${u.fullName} (${u.email})',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (busy || availableUsers.isEmpty)
+                                        ? null
+                                        : (email) {
+                                            if (email == null ||
+                                                email.isEmpty) {
+                                              return;
+                                            }
+                                            setState(() {
+                                              if (!_selectedEmails
+                                                  .contains(email)) {
+                                                _selectedEmails = [
+                                                  ..._selectedEmails,
+                                                  email,
+                                                ]..sort();
+                                              }
+                                            });
+                                          },
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: 'Reload user list',
+                                  onPressed: provider.isLoadingPickerUsers
+                                      ? null
+                                      : () => provider.loadUsersForPicker(),
+                                  icon: provider.isLoadingPickerUsers
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (_selectedEmails.isEmpty)
+                              const Text(
+                                'No users selected yet. Choose one or more users from the dropdown above.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              )
+                            else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: _selectedEmails.map((email) {
+                                  final user = usersByEmail[email];
+                                  final label = user != null &&
+                                          user.fullName.trim().isNotEmpty
+                                      ? '${user.fullName} ($email)'
+                                      : email;
+                                  return InputChip(
+                                    avatar: const Icon(
+                                      Icons.verified_user_outlined,
+                                      size: 16,
+                                      color: AppColors.success,
+                                    ),
+                                    label: Text(
+                                      label,
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                    onDeleted: busy
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              _selectedEmails = _selectedEmails
+                                                  .where((e) => e != email)
+                                                  .toList();
+                                            });
+                                          },
+                                  );
+                                }).toList(),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                   const SizedBox(height: 16),

@@ -162,6 +162,8 @@ class AdminUserListItem {
     this.contactsCount = 0,
     this.connectionsCount = 0,
     this.mediaCount = 0,
+    this.hasLeadfinderAccess = false,
+    this.leadfinderLeadsCount = 0,
     required this.createdAt,
   });
 
@@ -179,9 +181,15 @@ class AdminUserListItem {
   final int contactsCount;
   final int connectionsCount;
   final int mediaCount;
+  final bool hasLeadfinderAccess;
+  final int leadfinderLeadsCount;
   final DateTime createdAt;
 
-  AdminUserListItem copyWith({bool? isActive}) {
+  AdminUserListItem copyWith({
+    bool? isActive,
+    bool? hasLeadfinderAccess,
+    int? leadfinderLeadsCount,
+  }) {
     return AdminUserListItem(
       id: id,
       fullName: fullName,
@@ -197,6 +205,8 @@ class AdminUserListItem {
       contactsCount: contactsCount,
       connectionsCount: connectionsCount,
       mediaCount: mediaCount,
+      hasLeadfinderAccess: hasLeadfinderAccess ?? this.hasLeadfinderAccess,
+      leadfinderLeadsCount: leadfinderLeadsCount ?? this.leadfinderLeadsCount,
       createdAt: createdAt,
     );
   }
@@ -218,6 +228,9 @@ class AdminUserListItem {
       contactsCount: (json['contacts_count'] as num?)?.toInt() ?? 0,
       connectionsCount: (json['connections_count'] as num?)?.toInt() ?? 0,
       mediaCount: (json['media_count'] as num?)?.toInt() ?? 0,
+      hasLeadfinderAccess: json['has_leadfinder_access'] as bool? ?? false,
+      leadfinderLeadsCount:
+          (json['leadfinder_leads_count'] as num?)?.toInt() ?? 0,
       createdAt:
           DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),

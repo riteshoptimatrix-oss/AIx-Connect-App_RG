@@ -443,3 +443,265 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert len(contacts_after.json()["items"]) == 4
     ajay = next(c for c in contacts_after.json()["items"] if c["full_name"] == "Ajay Modi Travels PVT LTD")
     assert ajay["phone_numbers"][0] == "+919999988888"
+
+
+@pytest.mark.asyncio
+async def test_admin_users_leadfinder_access_and_toggle(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user1 = await _register_and_auth(client, "Alpha User", "alpha@example.com")
+    user2 = await _register_and_auth(client, "Beta User", "beta@example.com")
+    admin = await _seed_and_login_admin(client, monkeypatch)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [
+                    {
+                        "id": "ext-acc-1",
+                        "user_id": "src-1",
+                        "name": "Alpha Lead Co",
+                        "business_name": "Alpha Lead Co",
+                        "category": "SaaS",
+                        "primary_phone": "+919800001111",
+                        "all_phones": ["+919800001111"],
+                        "email": "lead@alphalead.com",
+                        "address": "SG Highway, Ahmedabad, Gujarat",
+                        "city": "Ahmedabad",
+                        "state": "Gujarat",
+                        "country": "India",
+                        "latitude": 23.0225,
+                        "longitude": 72.5714,
+                    }
+                ],
+                "pagination": {"current_page": 1, "total_pages": 1},
+            },
+        )
+
+    _patch_upstream_httpx(monkeypatch, handler)
+
+    # Configure integration with allow_all_users=True
+    put_res = await client.put(
+        "/api/v1/admin/integrations/leadfinder",
+        headers=admin["headers"],
+        json={
+            "api_key": "aix_live_access_test_123456",
+            "is_enabled": True,
+            "allow_all_users": True,
+            "allowed_user_emails": [],
+            "validate_connection": True,
+        },
+    )
+    assert put_res.status_code == 200, put_res.text
+
+    # Alpha syncs 1 lead so leadfinder_leads_count increments
+    sync_alpha = await client.post(
+        "/api/v1/integrations/leadfinder/sync",
+        headers=user1["headers"],
+    )
+    assert sync_alpha.status_code == 200
+
+    # Admin users list reflects has_leadfinder_access + leadfinder_leads_count
+    users_res = await client.get("/api/v1/admin/users", headers=admin["headers"])
+    assert users_res.status_code == 200, users_res.text
+    by_email = {u["email"]: u for u in users_res.json()["items"]}
+    assert by_email["alpha@example.com"]["has_leadfinder_access"] is True
+    assert by_email["alpha@example.com"]["leadfinder_leads_count"] == 1
+    assert by_email["beta@example.com"]["has_leadfinder_access"] is True
+    assert by_email["beta@example.com"]["leadfinder_leads_count"] == 0
+
+    # Revoke Beta individually -> switches allow_all_users=False, keeps Alpha
+    revoke_beta = await client.patch(
+        f"/api/v1/admin/users/{user2['user']['id']}/leadfinder-access",
+        headers=admin["headers"],
+        json={"has_access": False},
+    )
+    assert revoke_beta.status_code == 200, revoke_beta.text
+    assert revoke_beta.json()["has_leadfinder_access"] is False
+
+    beta_status = await client.get(
+        "/api/v1/integrations/leadfinder/status",
+        headers=user2["headers"],
+    )
+    assert beta_status.status_code == 200
+    assert beta_status.json()["is_authorized"] is False
+
+    alpha_status = await client.get(
+        "/api/v1/integrations/leadfinder/status",
+        headers=user1["headers"],
+    )
+    assert alpha_status.status_code == 200
+    assert alpha_status.json()["is_authorized"] is True
+
+    # Grant Beta individually
+    grant_beta = await client.patch(
+        f"/api/v1/admin/users/{user2['user']['id']}/leadfinder-access",
+        headers=admin["headers"],
+        json={"has_access": True},
+    )
+    assert grant_beta.status_code == 200, grant_beta.text
+    assert grant_beta.json()["has_leadfinder_access"] is True
+
+    beta_status_after = await client.get(
+        "/api/v1/integrations/leadfinder/status",
+        headers=user2["headers"],
+    )
+    assert beta_status_after.json()["is_authorized"] is True
+
+
+@pytest.mark.asyncio
+async def test_leadfinder_sequential_playwright_gemini_enrichment_updates_map_and_contacts(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    user = await _register_and_auth(client, "Map Enrich User", "enrich_user@example.com")
+    admin = await _seed_and_login_admin(client, monkeypatch)
+
+    def upstream_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": [
+                    {
+                        "id": "ext-enr-1",
+                        "user_id": "src-1",
+                        "name": "Missing Coords Enterprise",
+                        "business_name": "Missing Coords Enterprise",
+                        "category": "IT Services",
+                        "primary_phone": "+919877776666",
+                        "address": "C.G. Road, Navrangpura, Ahmedabad",
+                        "city": "Ahmedabad",
+                        "state": "Gujarat",
+                        "country": "India",
+                        "latitude": None,
+                        "longitude": None,
+                    },
+                    {
+                        "id": "ext-enr-2",
+                        "user_id": "src-1",
+                        "name": "Existing Coords Place",
+                        "business_name": "Existing Coords Place",
+                        "category": "Design Studio",
+                        "primary_phone": "+919877775555",
+                        "address": "Sindhu Bhavan Road, Ahmedabad",
+                        "city": "Ahmedabad",
+                        "state": "Gujarat",
+                        "country": "India",
+                        "latitude": 23.0401,
+                        "longitude": 72.5072,
+                    },
+                ],
+                "pagination": {"current_page": 1, "total_pages": 1},
+            },
+        )
+
+    _patch_upstream_httpx(monkeypatch, upstream_handler)
+
+    async def fake_inline_geo(**kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        leadfinder_service,
+        "geocode_with_nominatim_detailed",
+        fake_inline_geo,
+    )
+
+    processed_order: List[str] = []
+
+    async def fake_resolve_contact_location(
+        probe: Dict[str, Any],
+        *,
+        run_nominatim: bool = True,
+        run_playwright: bool = True,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        assert run_playwright is True
+        # Ensure probe clears generic search/?api=1&query=... so Playwright lookup runs
+        assert "/maps/place/" not in str(probe.get("map_url") or "")
+        ext_id = str(probe.get("external_lead_id") or "")
+        processed_order.append(ext_id)
+        if ext_id == "ext-enr-1":
+            return {
+                "area": "Navrangpura",
+                "plot_no": "",
+                "latitude": 23.0305,
+                "longitude": 72.5601,
+                "map_url": "https://www.google.com/maps/place/Missing+Coords+Enterprise/@23.0305,72.5601,17z",
+                "location_precision": "exact",
+                "location_source": "gemini_playwright",
+            }
+        return {
+            "area": "Sindhu Bhavan Road",
+            "plot_no": "",
+            "latitude": 23.9999,  # Should NOT overwrite valid LeadFinder API coords
+            "longitude": 72.9999,
+            "map_url": "https://www.google.com/maps/place/Existing+Coords+Place/@23.0401,72.5072,17z",
+            "location_precision": "exact",
+            "location_source": "gemini_playwright",
+        }
+
+    monkeypatch.setattr(
+        leadfinder_service,
+        "resolve_contact_location",
+        fake_resolve_contact_location,
+    )
+
+    put_res = await client.put(
+        "/api/v1/admin/integrations/leadfinder",
+        headers=admin["headers"],
+        json={
+            "api_key": "aix_live_enrich_test_123456",
+            "is_enabled": True,
+            "allow_all_users": True,
+            "allowed_user_emails": [],
+            "validate_connection": True,
+        },
+    )
+    assert put_res.status_code == 200, put_res.text
+
+    sync_res = await client.post(
+        "/api/v1/integrations/leadfinder/sync",
+        headers=user["headers"],
+    )
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["enrichment_queued_count"] == 2
+
+    # Wait briefly for sequential background worker to finish both leads
+    final_status = None
+    for _ in range(40):
+        st_res = await client.get(
+            "/api/v1/integrations/leadfinder/status",
+            headers=user["headers"],
+        )
+        assert st_res.status_code == 200
+        final_status = st_res.json()
+        if not final_status["enrichment_in_progress"] and final_status["enrichment_completed"] == 2:
+            break
+        await asyncio.sleep(0.05)
+
+    assert final_status is not None
+    assert final_status["enrichment_in_progress"] is False
+    assert final_status["enrichment_total"] == 2
+    assert final_status["enrichment_completed"] == 2
+    assert final_status["enrichment_updated"] == 2
+    # Missing-coords lead is processed first, one-by-one before already-geocoded lead
+    assert processed_order == ["ext-enr-1", "ext-enr-2"]
+
+    contacts_res = await client.get("/api/v1/contacts", headers=user["headers"])
+    assert contacts_res.status_code == 200
+    by_ext = {c["external_lead_id"]: c for c in contacts_res.json()["items"]}
+    assert by_ext["ext-enr-1"]["latitude"] == pytest.approx(23.0305, rel=1e-4)
+    assert by_ext["ext-enr-1"]["longitude"] == pytest.approx(72.5601, rel=1e-4)
+    assert "/maps/place/Missing+Coords+Enterprise" in by_ext["ext-enr-1"]["map_url"]
+    # Existing LeadFinder API coordinates are preserved while map_url upgrades to /maps/place/
+    assert by_ext["ext-enr-2"]["latitude"] == pytest.approx(23.0401, rel=1e-4)
+    assert by_ext["ext-enr-2"]["longitude"] == pytest.approx(72.5072, rel=1e-4)
+    assert "/maps/place/Existing+Coords+Place" in by_ext["ext-enr-2"]["map_url"]
+
+    map_res = await client.get("/api/v1/map/contacts", headers=user["headers"])
+    assert map_res.status_code == 200
+    assert map_res.json()["geocoded_count"] == 2

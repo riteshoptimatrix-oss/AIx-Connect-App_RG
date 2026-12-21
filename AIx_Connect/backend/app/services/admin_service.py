@@ -44,6 +44,7 @@ from app.schemas.admin import (
     AdminUserListItem,
     AdminUsersListResponse,
 )
+from app.models.contact import LEAD_SOURCE_LEADFINDER
 from app.schemas.auth import UserResponse
 from app.services.activity_log_service import log_activity
 from app.services.realtime_hub import realtime_hub
@@ -226,6 +227,7 @@ class AdminService:
         # Precompute per-user counts in batch
         user_ids = [str(d["_id"]) for d in docs]
         contact_counts: Counter[str] = Counter()
+        lf_counts: Counter[str] = Counter()
         media_counts: Counter[str] = Counter()
         conn_counts: Counter[str] = Counter()
 
@@ -237,6 +239,18 @@ class AdminService:
                 ]
             ):
                 contact_counts[str(r["_id"])] = int(r["c"])
+            async for r in self.contacts.aggregate(
+                [
+                    {
+                        "$match": {
+                            "user_id": {"$in": user_ids},
+                            "lead_source": LEAD_SOURCE_LEADFINDER,
+                        }
+                    },
+                    {"$group": {"_id": "$user_id", "c": {"$sum": 1}}},
+                ]
+            ):
+                lf_counts[str(r["_id"])] = int(r["c"])
             async for r in self.company_media.aggregate(
                 [
                     {"$match": {"owner_user_id": {"$in": user_ids}}},
@@ -260,9 +274,39 @@ class AdminService:
                 if u2 in conn_counts or u2 in user_ids:
                     conn_counts[u2] += 1
 
+        lf_cfg = await self.db["integration_configs"].find_one(
+            {"provider": "leadfinder_agent"},
+            {
+                "is_enabled": 1,
+                "api_key_encrypted": 1,
+                "allow_all_users": 1,
+                "allowed_user_emails": 1,
+            },
+        )
+        lf_active = bool(
+            lf_cfg and lf_cfg.get("is_enabled") and lf_cfg.get("api_key_encrypted")
+        )
+        lf_allow_all = bool(lf_cfg.get("allow_all_users", True)) if lf_cfg else False
+        lf_allowed_emails = (
+            {
+                str(e).strip().lower()
+                for e in (lf_cfg.get("allowed_user_emails") or [])
+                if str(e).strip()
+            }
+            if lf_cfg
+            else set()
+        )
+
         items: List[AdminUserListItem] = []
         for d in docs:
             uid = str(d["_id"])
+            email_lower = str(d.get("email") or "").strip().lower()
+            is_user_active = bool(d.get("is_active", True))
+            has_lf_access = (
+                lf_active
+                and is_user_active
+                and (lf_allow_all or email_lower in lf_allowed_emails)
+            )
             bp = d.get("business_profile") if isinstance(d.get("business_profile"), dict) else {}
             items.append(
                 AdminUserListItem(
@@ -278,10 +322,12 @@ class AdminService:
                         d.get("business_profile_completed", False)
                     ),
                     business_name=str(bp.get("business_name") or ""),
-                    is_active=bool(d.get("is_active", True)),
+                    is_active=is_user_active,
                     contacts_count=contact_counts.get(uid, 0),
                     connections_count=conn_counts.get(uid, 0),
                     media_count=media_counts.get(uid, 0),
+                    has_leadfinder_access=has_lf_access,
+                    leadfinder_leads_count=lf_counts.get(uid, 0),
                     created_at=d["created_at"],
                 )
             )
@@ -375,6 +421,124 @@ class AdminService:
             business_name=str(bp.get("business_name") or ""),
             is_active=bool(updated.get("is_active", True)),
             created_at=updated["created_at"],
+        )
+
+    async def update_user_leadfinder_access(
+        self,
+        *,
+        target_user_id: str,
+        has_access: bool,
+        admin: UserResponse,
+    ) -> AdminUserListItem:
+        oid = self._oid(target_user_id, "user ID")
+        user_doc = await self.users.find_one({"_id": oid})
+        if user_doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        target_email = str(user_doc.get("email") or "").strip().lower()
+
+        cfg_col = self.db["integration_configs"]
+        cfg = await cfg_col.find_one({"provider": "leadfinder_agent"})
+        if cfg is None or not cfg.get("api_key_encrypted"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Configure and save the LeadFinderAgent API key first.",
+            )
+
+        allow_all = bool(cfg.get("allow_all_users", True))
+        allowed_emails = {
+            str(e).strip().lower()
+            for e in (cfg.get("allowed_user_emails") or [])
+            if str(e).strip()
+        }
+
+        if has_access:
+            if not allow_all and target_email:
+                allowed_emails.add(target_email)
+        else:
+            if allow_all:
+                # Convert from allow-all to explicit allowlist excluding this user
+                all_active = await self.users.find(
+                    {"is_active": True, "role": {"$ne": ROLE_ADMIN}},
+                    {"email": 1},
+                ).to_list(length=1000)
+                allowed_emails = {
+                    str(u.get("email") or "").strip().lower()
+                    for u in all_active
+                    if str(u.get("email") or "").strip().lower() != target_email
+                }
+                allow_all = False
+            else:
+                allowed_emails.discard(target_email)
+
+        now = datetime.now(timezone.utc)
+        await cfg_col.update_one(
+            {"provider": "leadfinder_agent"},
+            {
+                "$set": {
+                    "allow_all_users": allow_all,
+                    "allowed_user_emails": sorted(allowed_emails),
+                    "updated_by": admin.id,
+                    "updated_at": now,
+                }
+            },
+        )
+        await log_activity(
+            self.db,
+            action="ADMIN_USER_LEADFINDER_ACCESS_UPDATED",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=(
+                f"{'Granted' if has_access else 'Revoked'} LeadFinderAgent access "
+                f"for {target_email}."
+            ),
+            metadata={"target_user_id": target_user_id, "has_access": has_access},
+        )
+
+        uid = str(user_doc["_id"])
+        contacts_count = await self.contacts.count_documents({"user_id": uid})
+        lf_count = await self.contacts.count_documents(
+            {"user_id": uid, "lead_source": LEAD_SOURCE_LEADFINDER}
+        )
+        conn_count = await self.connections.count_documents(
+            {"$or": [{"user_one_id": uid}, {"user_two_id": uid}]}
+        )
+        media_count = await self.company_media.count_documents({"owner_user_id": uid})
+        bp = (
+            user_doc.get("business_profile")
+            if isinstance(user_doc.get("business_profile"), dict)
+            else {}
+        )
+        effective_access = bool(
+            cfg.get("is_enabled", False)
+            and bool(user_doc.get("is_active", True))
+            and (allow_all or target_email in allowed_emails)
+        )
+        return AdminUserListItem(
+            id=uid,
+            full_name=str(user_doc.get("full_name") or ""),
+            email=str(user_doc.get("email") or ""),
+            username=str(user_doc.get("username") or ""),
+            headline=str(user_doc.get("headline") or ""),
+            company=str(user_doc.get("company") or ""),
+            role=str(user_doc.get("role") or "user"),
+            user_type=user_doc.get("user_type"),
+            business_profile_completed=bool(
+                user_doc.get("business_profile_completed", False)
+            ),
+            business_name=str(bp.get("business_name") or ""),
+            is_active=bool(user_doc.get("is_active", True)),
+            contacts_count=contacts_count,
+            connections_count=conn_count,
+            media_count=media_count,
+            has_leadfinder_access=effective_access,
+            leadfinder_leads_count=lf_count,
+            created_at=user_doc["created_at"],
         )
 
     async def list_logs(

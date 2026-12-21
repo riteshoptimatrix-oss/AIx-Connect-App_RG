@@ -86,6 +86,12 @@ class UserLeadFinderStatusResponse(BaseModel):
     connection_status: ConnectionStatus = "not_configured"
     last_synced_at: Optional[datetime] = None
     user_leads_count: int = 0
+    enrichment_in_progress: bool = False
+    enrichment_total: int = 0
+    enrichment_completed: int = 0
+    enrichment_updated: int = 0
+    enrichment_current_lead: str = ""
+    enrichment_error: Optional[str] = None
     message: str = ""
 
 
@@ -99,6 +105,7 @@ class UserLeadFinderSyncResponse(BaseModel):
     geocoded_count: int = 0
     invalid_count: int = 0
     total_user_leads: int = 0
+    enrichment_queued_count: int = 0
     synced_at: datetime
     items: List[ScannedContactResponse] = Field(default_factory=list)
 

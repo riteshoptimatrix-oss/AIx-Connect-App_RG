@@ -60,7 +60,13 @@ class AdminUserListItem(BaseModel):
     contacts_count: int = 0
     connections_count: int = 0
     media_count: int = 0
+    has_leadfinder_access: bool = False
+    leadfinder_leads_count: int = 0
     created_at: datetime
+
+
+class AdminUserLeadFinderAccessRequest(BaseModel):
+    has_access: bool
 
 
 class AdminUsersListResponse(BaseModel):

@@ -45,6 +45,7 @@ async def client() -> AsyncIterator[AsyncClient]:
             "integration_configs",
             "leadfinder_leads_cache",
             "leadfinder_sync_logs",
+            "leadfinder_enrichment_jobs",
             "geocode_cache",
         ):
             await db[col_name].delete_many({})
@@ -68,6 +69,7 @@ async def client() -> AsyncIterator[AsyncClient]:
             "integration_configs",
             "leadfinder_leads_cache",
             "leadfinder_sync_logs",
+            "leadfinder_enrichment_jobs",
             "geocode_cache",
         ):
             await db[col_name].delete_many({})

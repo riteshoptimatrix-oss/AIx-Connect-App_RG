@@ -70,7 +70,34 @@ Future<bool> triggerLeadFinderLeadsSync(
 
   if (lfProvider.isSyncing) return false;
 
-  final result = await lfProvider.syncLeads();
+  ContactsProvider? contactsProvider;
+  MapProvider? mapProvider;
+  DashboardProvider? dashboardProvider;
+  try {
+    contactsProvider = context.read<ContactsProvider>();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    mapProvider = context.read<MapProvider>();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    dashboardProvider = context.read<DashboardProvider>();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+
+  void refreshContactsAndMap() {
+    contactsProvider?.loadContacts(force: true);
+    mapProvider?.loadMapContacts(force: true);
+    dashboardProvider?.loadDashboard(force: true);
+  }
+
+  final result = await lfProvider.syncLeads(
+    onProgressRefresh: refreshContactsAndMap,
+  );
   if (!context.mounted) return false;
 
   if (lfProvider.sessionExpired) {
@@ -96,20 +123,14 @@ Future<bool> triggerLeadFinderLeadsSync(
   }
 
   final futures = <Future<void>>[];
-  try {
-    futures.add(context.read<ContactsProvider>().loadContacts(force: true));
-  } on ProviderNotFoundException {
-    // Optional in isolated widget tests
+  if (contactsProvider != null) {
+    futures.add(contactsProvider.loadContacts(force: true));
   }
-  try {
-    futures.add(context.read<MapProvider>().loadMapContacts(force: true));
-  } on ProviderNotFoundException {
-    // Optional in isolated widget tests
+  if (mapProvider != null) {
+    futures.add(mapProvider.loadMapContacts(force: true));
   }
-  try {
-    futures.add(context.read<DashboardProvider>().loadDashboard(force: true));
-  } on ProviderNotFoundException {
-    // Optional in isolated widget tests
+  if (dashboardProvider != null) {
+    futures.add(dashboardProvider.loadDashboard(force: true));
   }
   await Future.wait(futures);
 
@@ -117,10 +138,13 @@ Future<bool> triggerLeadFinderLeadsSync(
 
   onOpenMap?.call();
 
-  final summaryText = result.totalFetched == 0
+  final baseSummary = result.totalFetched == 0
       ? 'No leads found in LeadFinderAgent account.'
       : 'Synced ${result.totalFetched} LeadFinderAgent lead${result.totalFetched == 1 ? '' : 's'} '
           '(${result.importedCount} new, ${result.updatedCount} updated).';
+  final summaryText = result.enrichmentQueuedCount > 0
+      ? '$baseSummary Resolving map links via Gemini & Google Maps...'
+      : baseSummary;
 
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(

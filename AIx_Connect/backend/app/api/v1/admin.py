@@ -23,6 +23,7 @@ from app.schemas.admin import (
     AdminMessagesStatsResponse,
     AdminSystemHealthResponse,
     AdminUserDetailResponse,
+    AdminUserLeadFinderAccessRequest,
     AdminUserListItem,
     AdminUsersListResponse,
     AdminUserStatusUpdateRequest,
@@ -104,6 +105,20 @@ async def admin_update_user_status(
     return await _svc(db).update_user_status(
         target_user_id=user_id,
         is_active=payload.is_active,
+        admin=admin,
+    )
+
+
+@router.patch("/users/{user_id}/leadfinder-access", response_model=AdminUserListItem)
+async def admin_update_user_leadfinder_access(
+    user_id: str,
+    payload: AdminUserLeadFinderAccessRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUserListItem:
+    return await _svc(db).update_user_leadfinder_access(
+        target_user_id=user_id,
+        has_access=payload.has_access,
         admin=admin,
     )
 

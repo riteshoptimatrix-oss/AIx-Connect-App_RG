@@ -28,8 +28,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        from app.services.leadfinder_service import cancel_leadfinder_enrichment_tasks
         from app.services.scan_card_service import cancel_background_enrichment_tasks
 
+        await cancel_leadfinder_enrichment_tasks()
         await cancel_background_enrichment_tasks()
         logger.info("Closing MongoDB connection...")
         await mongodb.disconnect()

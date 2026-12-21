@@ -20,6 +20,7 @@ import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../events/data/models/event_models.dart';
 import '../../../events/presentation/providers/events_provider.dart';
 import '../../../events/presentation/screens/event_detail_page.dart';
+import '../../../leadfinder/data/models/leadfinder_models.dart';
 import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../media/data/models/company_media_models.dart';
 import '../../../media/presentation/widgets/company_media_widgets.dart';
@@ -76,6 +77,23 @@ class _MapPageState extends State<MapPage> {
         }
       } on ProviderNotFoundException {
         // Optional in isolated widget tests
+      }
+      if (mounted) {
+        final lfProvider = readLeadFinderProviderSafely(context);
+        if (lfProvider != null) {
+          ContactsProvider? contactsProvider;
+          try {
+            contactsProvider = context.read<ContactsProvider>();
+          } on ProviderNotFoundException {
+            // Optional in isolated widget tests
+          }
+          lfProvider.registerProgressRefresh(() {
+            if (!mounted) return;
+            provider.loadMapContacts(force: true);
+            contactsProvider?.loadContacts(force: true);
+          });
+          lfProvider.loadStatus();
+        }
       }
       if (mounted && widget.isActive) {
         _syncCameraAfterLoad(provider);
@@ -385,10 +403,19 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  Future<void> _handleFetchLeadFinderLeads(MapProvider provider) async {
+    final ok = await triggerLeadFinderLeadsSync(context);
+    if (ok && mounted) {
+      _hasAutoFittedPins = false;
+      _fitPinsAndUser(provider);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final provider = context.watch<MapProvider>();
+    final lfProvider = watchLeadFinderProviderSafely(context);
     final canAskNetwork = auth.user?.canUseAskMyNetwork ?? false;
 
     if (provider.sessionExpired) {
@@ -422,7 +449,16 @@ class _MapPageState extends State<MapPage> {
                 _syncCameraAfterLoad(provider);
               }
             },
+            isSyncingLeadFinder: lfProvider?.isSyncing ?? false,
+            leadFinderStatus: lfProvider?.status,
+            onFetchLeadFinderTap: lfProvider != null
+                ? () => _handleFetchLeadFinderLeads(provider)
+                : null,
           ),
+        if (!showAskResults &&
+            lfProvider?.status != null &&
+            lfProvider!.status!.enrichmentInProgress)
+          _LeadFinderEnrichmentBanner(status: lfProvider.status!),
         if (canAskNetwork)
           AskMyNetworkCard(
             controller: _askNetworkController,
@@ -993,8 +1029,6 @@ class _MapPageState extends State<MapPage> {
     final center = provider.initialMapCenter;
     final selected = provider.selectedContact;
     final mapEvents = _watchMapEventsSafely(context);
-    final lfProvider = watchLeadFinderProviderSafely(context);
-    final isSyncingLeads = lfProvider?.isSyncing ?? false;
     final circlePoints = userPos != null
         ? MapProvider.buildGeodesicCircle(
             userPos,
@@ -1116,40 +1150,6 @@ class _MapPageState extends State<MapPage> {
                 onPressed: () => _openAddContact(provider),
                 child: const Icon(Icons.person_add_alt_1_rounded),
               ),
-              if (lfProvider != null) ...[
-                const SizedBox(height: 8),
-                ActionChip(
-                  backgroundColor: AppColors.surfaceWhite,
-                  avatar: isSyncingLeads
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(
-                          Icons.travel_explore_rounded,
-                          size: 16,
-                          color: AppColors.magentaRose,
-                        ),
-                  label: Text(
-                    isSyncingLeads ? 'Syncing...' : "LeadFinderAgent's Leads",
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  onPressed: isSyncingLeads
-                      ? null
-                      : () async {
-                          final ok = await triggerLeadFinderLeadsSync(context);
-                          if (ok && mounted) {
-                            _hasAutoFittedPins = false;
-                            _fitPinsAndUser(context.read<MapProvider>());
-                          }
-                        },
-                ),
-              ],
               if (provider.isManualLocation) ...[
                 const SizedBox(height: 8),
                 ActionChip(
@@ -1535,6 +1535,9 @@ class _MapControlsHeader extends StatelessWidget {
     required this.onScanQrTap,
     required this.onAddContactTap,
     required this.onRefreshTap,
+    this.isSyncingLeadFinder = false,
+    this.leadFinderStatus,
+    this.onFetchLeadFinderTap,
   });
 
   final MapProvider provider;
@@ -1544,6 +1547,9 @@ class _MapControlsHeader extends StatelessWidget {
   final VoidCallback onScanQrTap;
   final VoidCallback onAddContactTap;
   final VoidCallback onRefreshTap;
+  final bool isSyncingLeadFinder;
+  final UserLeadFinderStatus? leadFinderStatus;
+  final VoidCallback? onFetchLeadFinderTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1652,6 +1658,70 @@ class _MapControlsHeader extends StatelessWidget {
                   : null,
             ),
           ),
+          if (onFetchLeadFinderTap != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: isSyncingLeadFinder ? null : onFetchLeadFinderTap,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.magentaRose,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: isSyncingLeadFinder
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.travel_explore_rounded, size: 18),
+                    label: Text(
+                      isSyncingLeadFinder
+                          ? 'Fetching LeadFinder Leads...'
+                          : 'Fetch LeadFinder Leads',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                ),
+                if (leadFinderStatus != null &&
+                    leadFinderStatus!.userLeadsCount > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.indigoPrimary.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${leadFinderStatus!.userLeadsCount} leads',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.indigoPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
           if (provider.hasAskOverlay) ...[
             const SizedBox(height: 8),
             Align(
@@ -1663,6 +1733,63 @@ class _MapControlsHeader extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LeadFinderEnrichmentBanner extends StatelessWidget {
+  const _LeadFinderEnrichmentBanner({required this.status});
+
+  final UserLeadFinderStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = status.enrichmentTotal > 0 ? status.enrichmentTotal : 1;
+    final completed = status.enrichmentCompleted.clamp(0, total);
+    final progress = completed / total;
+    final current = status.enrichmentCurrentLead.trim();
+
+    return Container(
+      width: double.infinity,
+      color: AppColors.indigoPrimary.withValues(alpha: 0.08),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  current.isNotEmpty
+                      ? 'Resolving Gemini & Maps link ($completed/${status.enrichmentTotal}): $current'
+                      : 'Resolving Gemini & Maps links ($completed/${status.enrichmentTotal})...',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.indigoPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: status.enrichmentTotal > 0 ? progress : null,
+              minHeight: 4,
+            ),
+          ),
         ],
       ),
     );

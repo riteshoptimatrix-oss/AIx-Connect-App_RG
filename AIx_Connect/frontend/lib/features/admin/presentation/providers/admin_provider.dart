@@ -15,6 +15,8 @@ class AdminProvider extends ChangeNotifier {
   AdminDashboardData? dashboard;
   List<AdminUserListItem> users = const [];
   int usersTotal = 0;
+  List<AdminUserListItem> pickerUsers = const [];
+  bool isLoadingPickerUsers = false;
 
   AdminActivityLogsResult logsResult = const AdminActivityLogsResult();
   AdminContactsResult contactsResult = const AdminContactsResult();
@@ -57,10 +59,26 @@ class AdminProvider extends ChangeNotifier {
           query: query,
           userType: userType,
           isActive: isActive,
+          limit: 200,
         );
         users = res.items;
         usersTotal = res.totalCount;
       });
+
+  Future<void> loadUsersForPicker() async {
+    if (isLoadingPickerUsers) return;
+    isLoadingPickerUsers = true;
+    notifyListeners();
+    try {
+      final res = await repository.fetchUsers(limit: 200);
+      pickerUsers = res.items;
+    } catch (_) {
+      // Non-fatal; keep existing list
+    } finally {
+      isLoadingPickerUsers = false;
+      notifyListeners();
+    }
+  }
 
   Future<bool> toggleUserStatus(String userId, {required bool isActive}) async {
     errorMessage = null;
@@ -68,8 +86,47 @@ class AdminProvider extends ChangeNotifier {
       final updated =
           await repository.updateUserStatus(userId, isActive: isActive);
       users = users
-          .map((u) => u.id == userId ? u.copyWith(isActive: updated.isActive) : u)
+          .map((u) => u.id == userId
+              ? u.copyWith(
+                  isActive: updated.isActive,
+                  hasLeadfinderAccess: updated.isActive ? u.hasLeadfinderAccess : false,
+                )
+              : u)
           .toList();
+      pickerUsers = pickerUsers
+          .map((u) => u.id == userId
+              ? u.copyWith(
+                  isActive: updated.isActive,
+                  hasLeadfinderAccess: updated.isActive ? u.hasLeadfinderAccess : false,
+                )
+              : u)
+          .toList();
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> toggleUserLeadfinderAccess(
+    String userId, {
+    required bool hasAccess,
+  }) async {
+    errorMessage = null;
+    try {
+      final updated = await repository.updateUserLeadfinderAccess(
+        userId,
+        hasAccess: hasAccess,
+      );
+      users = users.map((u) => u.id == userId ? updated : u).toList();
+      pickerUsers =
+          pickerUsers.map((u) => u.id == userId ? updated : u).toList();
+      // Keep cached LeadFinder config synchronized if loaded
+      try {
+        leadFinderConfig = await repository.fetchLeadFinderConfig();
+      } catch (_) {}
       notifyListeners();
       return true;
     } on ApiException catch (e) {

@@ -8,6 +8,7 @@ import 'package:frontend/features/admin/data/models/admin_models.dart';
 import 'package:frontend/features/admin/data/repositories/admin_repository.dart';
 import 'package:frontend/features/admin/presentation/providers/admin_provider.dart';
 import 'package:frontend/features/admin/presentation/screens/admin_leadfinder_view.dart';
+import 'package:frontend/features/admin/presentation/screens/admin_management_views.dart';
 import 'package:frontend/features/auth/data/models/user_model.dart';
 import 'package:frontend/features/auth/data/repositories/auth_repository.dart';
 import 'package:frontend/features/auth/presentation/providers/auth_provider.dart';
@@ -66,6 +67,50 @@ class _FakeAdminRepository extends AdminRepository {
     connectionStatus: 'not_configured',
   );
 
+  final List<AdminUserListItem> _users = [
+    AdminUserListItem(
+      id: 'u1',
+      fullName: 'Ritesh Gajjar',
+      email: 'ritesh@example.com',
+      userType: 'business_owner',
+      isActive: true,
+      hasLeadfinderAccess: false,
+      leadfinderLeadsCount: 2,
+      createdAt: DateTime.utc(2026, 12, 20),
+    ),
+    AdminUserListItem(
+      id: 'u2',
+      fullName: 'Kiran Patel',
+      email: 'kiran@example.com',
+      userType: 'explorer',
+      isActive: true,
+      hasLeadfinderAccess: false,
+      leadfinderLeadsCount: 0,
+      createdAt: DateTime.utc(2026, 12, 20),
+    ),
+  ];
+
+  @override
+  Future<({List<AdminUserListItem> items, int totalCount})> fetchUsers({
+    String query = '',
+    String userType = '',
+    bool? isActive,
+    int? limit,
+  }) async {
+    return (items: List<AdminUserListItem>.from(_users), totalCount: _users.length);
+  }
+
+  @override
+  Future<AdminUserListItem> updateUserLeadfinderAccess(
+    String userId, {
+    required bool hasAccess,
+  }) async {
+    final idx = _users.indexWhere((u) => u.id == userId);
+    final updated = _users[idx].copyWith(hasLeadfinderAccess: hasAccess);
+    _users[idx] = updated;
+    return updated;
+  }
+
   @override
   Future<AdminLeadFinderConfigData> fetchLeadFinderConfig() async => _cfg;
 
@@ -91,7 +136,25 @@ class _FakeAdminRepository extends AdminRepository {
       lastSyncedAt: DateTime.utc(2026, 12, 21, 10, 0),
       cachedLeadsCount: 2,
     );
+    for (var i = 0; i < _users.length; i++) {
+      final em = _users[i].email.toLowerCase();
+      _users[i] = _users[i].copyWith(
+        hasLeadfinderAccess: isEnabled && (allowAllUsers || allowedUserEmails.contains(em)),
+      );
+    }
     return _cfg;
+  }
+
+  @override
+  Future<AdminLeadFinderConfigData> validateLeadFinderKey({
+    String? apiKey,
+  }) async {
+    return updateLeadFinderConfig(
+      apiKey: apiKey,
+      isEnabled: _cfg.isEnabled,
+      allowAllUsers: _cfg.allowAllUsers,
+      allowedUserEmails: _cfg.allowedUserEmails,
+    );
   }
 
   @override
@@ -527,6 +590,127 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Bhuj Travels 0'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Admin selects authorized users via dropdown and manages access on Users page',
+    (WidgetTester tester) async {
+      final storage = _MemStorage();
+      final adminRepo = _FakeAdminRepository(storage);
+      final adminProvider = AdminProvider(repository: adminRepo);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AdminProvider>.value(
+          value: adminProvider,
+          child: const MaterialApp(
+            home: Scaffold(body: AdminLeadFinderAccessView()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'aix_valid_key_1234');
+      // Toggle off "Allow All Active Users" to reveal the user dropdown
+      final allowAllSwitch = find.text('Allow All Active Users');
+      await tester.ensureVisible(allowAllSwitch);
+      await tester.tap(allowAllSwitch);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Select User to Grant Access'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ritesh Gajjar (ritesh@example.com)').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(InputChip), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Save & Validate'));
+      await tester.tap(find.text('Save & Validate'));
+      await tester.pumpAndSettle();
+      expect(adminRepo._cfg.allowedUserEmails, ['ritesh@example.com']);
+
+      // Now open AdminUsersView and verify LeadFinder access badges & toggle
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AdminProvider>.value(
+          value: adminProvider,
+          child: const MaterialApp(
+            home: Scaffold(body: AdminUsersView()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LeadFinder API Access'), findsOneWidget);
+      expect(find.text('No LeadFinder Access'), findsOneWidget);
+      expect(find.text('2 LeadFinder leads'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Grant LeadFinder').first);
+      await tester.tap(find.text('Grant LeadFinder').first);
+      await tester.pumpAndSettle();
+      expect(find.text('LeadFinder API Access'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
+    'MapPage Fetch LeadFinder Leads button stores leads in Contacts & Map and shows enrichment progress',
+    (WidgetTester tester) async {
+      final storage = _MemStorage();
+      final store = <SavedScannedContact>[];
+      final testUser = UserModel(
+        id: 'u1',
+        fullName: 'Ritesh Gajjar',
+        email: 'ritesh@example.com',
+        isActive: true,
+        createdAt: DateTime.utc(2026, 12, 20),
+        updatedAt: DateTime.utc(2026, 12, 20),
+      );
+
+      final authProvider = AuthProvider(
+        authRepository: _FakeAuthRepository(storage, testUser),
+      );
+      await authProvider.initializeSession();
+
+      final lfRepo = _FakeLeadFinderRepository(storage, store);
+      final lfProvider = LeadFinderProvider(repository: lfRepo);
+      final contactsProvider = ContactsProvider(
+        repository: _FakeContactsRepository(storage, store),
+      );
+      final mapProvider = MapProvider(
+        repository: _FakeMapRepository(storage, store),
+        locationFetcher: () async => const UserLocationOutcome(
+          status: UserLocationStatus.granted,
+          position: LatLng(23.248, 69.67),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+            ChangeNotifierProvider<LeadFinderProvider>.value(value: lfProvider),
+            ChangeNotifierProvider<ContactsProvider>.value(
+              value: contactsProvider,
+            ),
+            ChangeNotifierProvider<MapProvider>.value(value: mapProvider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: MapPage(tileProvider: _SilentTileProvider()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Fetch LeadFinder Leads'), findsOneWidget);
+      await tester.tap(find.text('Fetch LeadFinder Leads'));
+      await tester.pumpAndSettle();
+
+      expect(lfRepo.syncCalls, 1);
+      expect(contactsProvider.contacts.length, 1);
+      expect(mapProvider.mapPinContacts.length, 1);
+      expect(find.text('1 leads'), findsOneWidget);
     },
   );
 }
