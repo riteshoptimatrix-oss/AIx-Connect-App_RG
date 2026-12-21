@@ -94,6 +94,51 @@ class MongoDBManager:
             sparse=True,
             name="uq_contacts_share_token",
         )
+        await contacts.create_index(
+            [("user_id", ASCENDING), ("lead_source", ASCENDING)],
+            name="idx_contacts_user_lead_source",
+        )
+        await contacts.create_index(
+            [("user_id", ASCENDING), ("external_lead_id", ASCENDING)],
+            unique=True,
+            partialFilterExpression={"external_lead_id": {"$gt": ""}},
+            name="uq_contacts_user_external_lead",
+        )
+
+        integration_configs = self.db["integration_configs"]
+        await integration_configs.create_index(
+            [("provider", ASCENDING)],
+            unique=True,
+            name="uq_integration_configs_provider",
+        )
+
+        leadfinder_cache = self.db["leadfinder_leads_cache"]
+        await leadfinder_cache.create_index(
+            [("external_lead_id", ASCENDING)],
+            unique=True,
+            name="uq_leadfinder_cache_ext_id",
+        )
+        await leadfinder_cache.create_index(
+            [("source_user_id", ASCENDING)],
+            name="idx_leadfinder_cache_source_user",
+        )
+
+        leadfinder_logs = self.db["leadfinder_sync_logs"]
+        await leadfinder_logs.create_index(
+            [("created_at", DESCENDING)],
+            name="idx_leadfinder_logs_created",
+        )
+        await leadfinder_logs.create_index(
+            [("triggered_by_user_id", ASCENDING), ("created_at", DESCENDING)],
+            name="idx_leadfinder_logs_user_created",
+        )
+
+        geocode_cache = self.db["geocode_cache"]
+        await geocode_cache.create_index(
+            [("address_key", ASCENDING)],
+            unique=True,
+            name="uq_geocode_cache_address_key",
+        )
         from app.services.location_migration import migrate_contacts_schema
 
         await migrate_contacts_schema(self.db)

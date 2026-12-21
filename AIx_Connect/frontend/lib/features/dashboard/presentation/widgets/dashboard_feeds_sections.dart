@@ -2,43 +2,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../data/models/dashboard_models.dart';
 import '../providers/dashboard_provider.dart';
 import 'dashboard_section_card.dart';
 
 class LeadFinderSection extends StatelessWidget {
-  const LeadFinderSection({super.key});
+  const LeadFinderSection({
+    super.key,
+    this.onOpenMap,
+    this.onOpenContacts,
+  });
 
-  Future<void> _connectLead(BuildContext context, LeadItem lead) async {
-    final result = await context.read<DashboardProvider>().connectLead(lead.id);
-    if (!context.mounted) return;
-
-    if (!result.isAvailable) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Lead connection endpoint is not available yet.'),
-        ),
-      );
-    } else if (result.errorMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.errorMessage!),
-          backgroundColor: AppColors.error,
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Connected with ${lead.name}.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    }
-  }
+  final VoidCallback? onOpenMap;
+  final VoidCallback? onOpenContacts;
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DashboardProvider>();
+    final lfProvider = watchLeadFinderProviderSafely(context);
+    final isSyncing = lfProvider?.isSyncing ?? false;
 
     return DashboardCard(
       child: Column(
@@ -49,29 +32,71 @@ class LeadFinderSection extends StatelessWidget {
             icon: Icons.auto_awesome_rounded,
             accentColor: AppColors.magentaRose,
           ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.icon(
+                onPressed: isSyncing
+                    ? null
+                    : () => triggerLeadFinderLeadsSync(
+                          context,
+                          onOpenMap: onOpenMap,
+                          onOpenContacts: onOpenContacts,
+                        ),
+                icon: isSyncing
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.travel_explore_rounded, size: 17),
+                label: Text(
+                  isSyncing ? 'Syncing Leads...' : "LeadFinderAgent's Leads",
+                ),
+              ),
+              if (provider.leads.isNotEmpty && onOpenMap != null)
+                TextButton.icon(
+                  onPressed: onOpenMap,
+                  icon: const Icon(Icons.map_outlined, size: 16),
+                  label: const Text('Map'),
+                ),
+              if (provider.leads.isNotEmpty && onOpenContacts != null)
+                TextButton.icon(
+                  onPressed: onOpenContacts,
+                  icon: const Icon(Icons.contacts_outlined, size: 16),
+                  label: const Text('Contacts'),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
           if (provider.isLoading)
             const DashboardLoadingBlock()
           else if (!provider.leadsAvailable)
             const DashboardEmptyState(
               icon: Icons.hub_outlined,
-              title: 'LeadFinderAgent not connected',
+              title: 'LeadFinderAgent ready to sync',
               subtitle:
-                  'No active lead feed API is available on the backend yet.',
+                  "Tap LeadFinderAgent's Leads above once Admin activates your integration.",
             )
           else if (provider.leads.isEmpty)
             const DashboardEmptyState(
               icon: Icons.person_search_outlined,
-              title: 'No new leads right now',
+              title: 'No synced leads yet',
               subtitle:
-                  'Newly discovered leads from LeadFinderAgent will appear here.',
+                  "Tap LeadFinderAgent's Leads to import leads directly into Maps & Contacts.",
             )
           else
             Column(
               children: provider.leads.map((lead) {
-                final connecting = provider.isConnectingLead(lead.id);
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
+                  onTap: onOpenMap,
                   leading: CircleAvatar(
                     backgroundColor:
                         AppColors.magentaRose.withValues(alpha: 0.12),
@@ -85,6 +110,8 @@ class LeadFinderSection extends StatelessWidget {
                   ),
                   title: Text(
                     lead.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       color: AppColors.textPrimary,
@@ -94,30 +121,17 @@ class LeadFinderSection extends StatelessWidget {
                     [lead.businessOrRole, lead.area]
                         .where((s) => s.isNotEmpty)
                         .join(' • '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12.5,
                       color: AppColors.textSecondary,
                     ),
                   ),
-                  trailing: lead.isConnected
-                      ? const Chip(
-                          label: Text('Connected'),
-                          visualDensity: VisualDensity.compact,
-                        )
-                      : OutlinedButton(
-                          onPressed: connecting
-                              ? null
-                              : () => _connectLead(context, lead),
-                          child: connecting
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Text('Connect'),
-                        ),
+                  trailing: const Chip(
+                    label: Text('LeadFinderAgent'),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 );
               }).toList(),
             ),

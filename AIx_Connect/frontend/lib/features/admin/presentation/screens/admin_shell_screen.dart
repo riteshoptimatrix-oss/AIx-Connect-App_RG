@@ -6,6 +6,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../providers/admin_provider.dart';
+import 'admin_leadfinder_view.dart';
 import 'admin_management_views.dart';
 import 'admin_platform_views.dart';
 
@@ -14,6 +15,7 @@ enum AdminSection {
   users('Users', Icons.people_outline_rounded),
   logs("User's Logs", Icons.history_rounded),
   contacts('Contacts & Cards', Icons.contacts_outlined),
+  leadFinderAccess("LeadFinderAgent's Leads Access", Icons.travel_explore_rounded),
   categories('Business Categories', Icons.category_outlined),
   connections('Connections Monitor', Icons.hub_outlined),
   media('Media Manager', Icons.folder_shared_outlined),
@@ -57,6 +59,8 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
         return const AdminLogsView();
       case AdminSection.contacts:
         return const AdminContactsView();
+      case AdminSection.leadFinderAccess:
+        return const AdminLeadFinderAccessView();
       case AdminSection.categories:
         return const AdminCategoriesView();
       case AdminSection.connections:
@@ -274,6 +278,13 @@ class _AdminDashboardViewState extends State<_AdminDashboardView> {
                 sub: '${d?.totalMediaFiles ?? 0} files in GridFS',
                 color: AppColors.warning,
                 onTap: () => widget.onNavigate(AdminSection.media),
+              ),
+              _KpiCard(
+                label: 'LeadFinderAgent',
+                value: 'Access',
+                sub: 'API Key & Sync',
+                color: AppColors.magentaRose,
+                onTap: () => widget.onNavigate(AdminSection.leadFinderAccess),
               ),
             ],
           ),

@@ -23,6 +23,9 @@ class AdminProvider extends ChangeNotifier {
   AdminMediaResult mediaResult = const AdminMediaResult();
   AdminMessagesStatsData? messagesStats;
   AdminSystemHealthData? systemHealth;
+  AdminLeadFinderConfigData? leadFinderConfig;
+  bool isLeadFinderActionBusy = false;
+  String? leadFinderActionMessage;
 
   Future<void> _run(Future<void> Function() task) async {
     isLoading = true;
@@ -259,6 +262,94 @@ class AdminProvider extends ChangeNotifier {
       errorMessage = e.message;
       notifyListeners();
       return false;
+    }
+  }
+
+  Future<void> loadLeadFinderConfig() => _run(() async {
+        leadFinderConfig = await repository.fetchLeadFinderConfig();
+      });
+
+  Future<bool> saveLeadFinderConfig({
+    String? apiKey,
+    required bool isEnabled,
+    bool allowAllUsers = true,
+    List<String> allowedUserEmails = const [],
+    bool validateConnection = true,
+  }) async {
+    if (isLeadFinderActionBusy) return false;
+    isLeadFinderActionBusy = true;
+    errorMessage = null;
+    leadFinderActionMessage = null;
+    notifyListeners();
+    try {
+      leadFinderConfig = await repository.updateLeadFinderConfig(
+        apiKey: apiKey,
+        isEnabled: isEnabled,
+        allowAllUsers: allowAllUsers,
+        allowedUserEmails: allowedUserEmails,
+        validateConnection: validateConnection,
+      );
+      leadFinderActionMessage =
+          'Configuration saved (${leadFinderConfig!.statusLabel}).';
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to save LeadFinderAgent configuration.';
+      return false;
+    } finally {
+      isLeadFinderActionBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> validateLeadFinderKey({String? apiKey}) async {
+    if (isLeadFinderActionBusy) return false;
+    isLeadFinderActionBusy = true;
+    errorMessage = null;
+    leadFinderActionMessage = null;
+    notifyListeners();
+    try {
+      leadFinderConfig = await repository.validateLeadFinderKey(apiKey: apiKey);
+      leadFinderActionMessage =
+          'Connection check: ${leadFinderConfig!.statusLabel}';
+      return leadFinderConfig!.connectionStatus == 'connected';
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to validate API key.';
+      return false;
+    } finally {
+      isLeadFinderActionBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> syncLeadFinderNow() async {
+    if (isLeadFinderActionBusy) return false;
+    isLeadFinderActionBusy = true;
+    errorMessage = null;
+    leadFinderActionMessage = null;
+    notifyListeners();
+    try {
+      final res = await repository.triggerLeadFinderSync();
+      leadFinderConfig = res.config;
+      leadFinderActionMessage = res.message;
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      try {
+        leadFinderConfig = await repository.fetchLeadFinderConfig();
+      } catch (_) {}
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to synchronize LeadFinderAgent leads.';
+      return false;
+    } finally {
+      isLeadFinderActionBusy = false;
+      notifyListeners();
     }
   }
 }

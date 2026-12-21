@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../providers/dashboard_provider.dart';
 import 'dashboard_section_card.dart';
 
@@ -11,9 +12,13 @@ class QuickActionsSection extends StatelessWidget {
   const QuickActionsSection({
     super.key,
     required this.onScanCardTap,
+    this.onOpenMapTab,
+    this.onOpenContactsTab,
   });
 
   final VoidCallback onScanCardTap;
+  final VoidCallback? onOpenMapTab;
+  final VoidCallback? onOpenContactsTab;
 
   Future<void> _handleImportContacts(BuildContext context) async {
     final result = await context.read<DashboardProvider>().importContacts();
@@ -74,6 +79,9 @@ class QuickActionsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final lfProvider = watchLeadFinderProviderSafely(context);
+    final isSyncingLeads = lfProvider?.isSyncing ?? false;
+
     return DashboardCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -86,13 +94,26 @@ class QuickActionsSection extends StatelessWidget {
           const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
-              final isCompact = constraints.maxWidth < 380;
+              final maxW = constraints.maxWidth;
               final buttons = [
                 _ActionTile(
                   icon: Icons.document_scanner_outlined,
                   label: 'Scan Visiting Card',
                   color: AppColors.magentaRose,
                   onTap: onScanCardTap,
+                ),
+                _ActionTile(
+                  icon: Icons.travel_explore_rounded,
+                  label: "LeadFinderAgent's Leads",
+                  color: AppColors.indigoPrimary,
+                  isLoading: isSyncingLeads,
+                  onTap: isSyncingLeads
+                      ? () {}
+                      : () => triggerLeadFinderLeadsSync(
+                            context,
+                            onOpenMap: onOpenMapTab,
+                            onOpenContacts: onOpenContactsTab,
+                          ),
                 ),
                 _ActionTile(
                   icon: Icons.file_upload_outlined,
@@ -108,7 +129,7 @@ class QuickActionsSection extends StatelessWidget {
                 ),
               ];
 
-              if (isCompact) {
+              if (maxW < 280) {
                 return Column(
                   children: buttons
                       .map(
@@ -121,6 +142,34 @@ class QuickActionsSection extends StatelessWidget {
                 );
               }
 
+              if (maxW < 620) {
+                return Column(
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: buttons[0]),
+                          const SizedBox(width: 10),
+                          Expanded(child: buttons[1]),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: buttons[2]),
+                          const SizedBox(width: 10),
+                          Expanded(child: buttons[3]),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+
               return IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -130,6 +179,8 @@ class QuickActionsSection extends StatelessWidget {
                     Expanded(child: buttons[1]),
                     const SizedBox(width: 10),
                     Expanded(child: buttons[2]),
+                    const SizedBox(width: 10),
+                    Expanded(child: buttons[3]),
                   ],
                 ),
               );
@@ -147,12 +198,14 @@ class _ActionTile extends StatelessWidget {
     required this.label,
     required this.color,
     required this.onTap,
+    this.isLoading = false,
   });
 
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
@@ -160,7 +213,7 @@ class _ActionTile extends StatelessWidget {
       color: AppColors.surfaceSubtle,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
-        onTap: onTap,
+        onTap: isLoading ? null : onTap,
         borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -174,7 +227,18 @@ class _ActionTile extends StatelessWidget {
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, color: color, size: 21),
+                child: isLoading
+                    ? Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: color,
+                          ),
+                        ),
+                      )
+                    : Icon(icon, color: color, size: 21),
               ),
               const SizedBox(height: 8),
               Text(

@@ -8,6 +8,7 @@ from app.api.v1.connections import router as connections_router
 from app.api.v1.contacts import router as contacts_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.events import router as events_router
+from app.api.v1.leadfinder import router as leadfinder_router
 from app.api.v1.map_leads import router as map_leads_router
 from app.api.v1.meetings import router as meetings_router
 from app.api.v1.network import router as network_router
@@ -29,6 +30,7 @@ api_router.include_router(company_media_router)
 api_router.include_router(network_router)
 api_router.include_router(dashboard_router)
 api_router.include_router(events_router)
+api_router.include_router(leadfinder_router)
 api_router.include_router(map_leads_router)
 api_router.include_router(meetings_router)
 api_router.include_router(scan_card_router)

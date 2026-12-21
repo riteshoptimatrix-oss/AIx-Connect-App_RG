@@ -28,7 +28,14 @@ from app.schemas.admin import (
     AdminUserStatusUpdateRequest,
 )
 from app.schemas.auth import MessageResponse, UserResponse
+from app.schemas.leadfinder import (
+    AdminLeadFinderConfigResponse,
+    AdminLeadFinderConfigUpdateRequest,
+    AdminLeadFinderSyncResponse,
+    AdminLeadFinderValidateRequest,
+)
 from app.services.admin_service import AdminService
+from app.services.leadfinder_service import LeadFinderService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -286,3 +293,52 @@ async def admin_change_password(
 ) -> MessageResponse:
     await _svc(db).change_password(payload, admin)
     return MessageResponse(message="Admin password updated successfully.")
+
+
+@router.get(
+    "/integrations/leadfinder",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_get_leadfinder_config(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await LeadFinderService(db).get_admin_config()
+
+
+@router.put(
+    "/integrations/leadfinder",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_update_leadfinder_config(
+    payload: AdminLeadFinderConfigUpdateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await LeadFinderService(db).update_admin_config(payload, admin)
+
+
+@router.post(
+    "/integrations/leadfinder/validate",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_validate_leadfinder_key(
+    payload: AdminLeadFinderValidateRequest = AdminLeadFinderValidateRequest(),
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await LeadFinderService(db).validate_admin_key(
+        admin,
+        override_api_key=payload.api_key,
+    )
+
+
+@router.post(
+    "/integrations/leadfinder/sync",
+    response_model=AdminLeadFinderSyncResponse,
+)
+async def admin_sync_leadfinder(
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderSyncResponse:
+    return await LeadFinderService(db).trigger_admin_sync(admin)

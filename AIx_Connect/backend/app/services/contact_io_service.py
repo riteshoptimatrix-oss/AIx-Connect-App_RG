@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from pymongo import DESCENDING
 
 from app.models.contact import (
+    LEAD_SOURCE_CSV_IMPORT,
     build_lead_share_url,
     new_contact_document,
     serialize_contact_document,
@@ -253,6 +254,7 @@ async def import_contacts_from_bytes(
             area=area[:150],
             plot_no=plot_no[:80],
             is_scanned_card=False,
+            lead_source=LEAD_SOURCE_CSV_IMPORT,
         )
         doc["created_at"] = datetime.now(timezone.utc)
         doc["updated_at"] = datetime.now(timezone.utc)

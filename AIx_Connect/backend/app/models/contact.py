@@ -6,6 +6,12 @@ from bson import ObjectId
 
 from app.core.config import get_settings
 
+LEAD_SOURCE_SCANNED_CARD = "scanned_card"
+LEAD_SOURCE_MANUAL = "manual"
+LEAD_SOURCE_CSV_IMPORT = "csv_import"
+LEAD_SOURCE_SHARED_QR = "shared_qr"
+LEAD_SOURCE_LEADFINDER = "leadfinder_agent"
+
 
 def generate_share_token() -> str:
     """Generate a URL-safe unique token for card-wise QR lead sharing."""
@@ -43,6 +49,12 @@ def new_contact_document(
     is_scanned_card: bool = True,
     client_request_id: Optional[str] = None,
     share_token: Optional[str] = None,
+    lead_source: str = "",
+    external_lead_id: str = "",
+    external_source_user_id: str = "",
+    lead_category: str = "",
+    external_lead_hash: str = "",
+    synced_at: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Construct a MongoDB document for a saved/scanned contact."""
     now = datetime.now(timezone.utc)
@@ -51,6 +63,9 @@ def new_contact_document(
         client_request_id.strip()
         if isinstance(client_request_id, str) and client_request_id.strip()
         else f"auto-{secrets.token_hex(8)}"
+    )
+    resolved_source = (lead_source or "").strip().lower() or (
+        LEAD_SOURCE_SCANNED_CARD if is_scanned_card else LEAD_SOURCE_MANUAL
     )
     return {
         "user_id": user_id,
@@ -72,6 +87,12 @@ def new_contact_document(
         "raw_front_text": raw_front_text.strip(),
         "raw_back_text": raw_back_text.strip(),
         "is_scanned_card": is_scanned_card,
+        "lead_source": resolved_source,
+        "external_lead_id": (external_lead_id or "").strip(),
+        "external_source_user_id": (external_source_user_id or "").strip(),
+        "lead_category": (lead_category or "").strip(),
+        "external_lead_hash": (external_lead_hash or "").strip(),
+        "synced_at": synced_at,
         "client_request_id": resolved_req_id,
         "share_token": resolved_token,
         "created_at": now,
@@ -85,6 +106,10 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
     raw_lat = doc.get("latitude")
     raw_lng = doc.get("longitude")
     share_token = str(doc.get("share_token") or "").strip()
+    is_scanned = bool(doc.get("is_scanned_card", True))
+    raw_source = str(doc.get("lead_source") or "").strip().lower()
+    if not raw_source:
+        raw_source = LEAD_SOURCE_SCANNED_CARD if is_scanned else LEAD_SOURCE_MANUAL
     return {
         "id": str(contact_id) if isinstance(contact_id, ObjectId) else str(contact_id),
         "user_id": str(doc["user_id"]),
@@ -105,7 +130,11 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
         "location_source": doc.get("location_source") or "",
         "raw_front_text": doc.get("raw_front_text", ""),
         "raw_back_text": doc.get("raw_back_text", ""),
-        "is_scanned_card": bool(doc.get("is_scanned_card", True)),
+        "is_scanned_card": is_scanned,
+        "lead_source": raw_source,
+        "external_lead_id": str(doc.get("external_lead_id") or ""),
+        "lead_category": str(doc.get("lead_category") or ""),
+        "synced_at": doc.get("synced_at"),
         "share_token": share_token,
         "share_url": build_lead_share_url(share_token),
         "created_at": doc["created_at"],

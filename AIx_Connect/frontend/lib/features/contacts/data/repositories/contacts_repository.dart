@@ -47,11 +47,22 @@ class ContactsRepository {
 
   final ApiClient apiClient;
 
-  Future<List<SavedScannedContact>> fetchContacts({String? query}) async {
+  Future<List<SavedScannedContact>> fetchContacts({
+    String? query,
+    String? leadSource,
+  }) async {
+    final params = <String, String>{};
     final cleaned = query?.trim() ?? '';
-    final path = cleaned.isEmpty
+    if (cleaned.isNotEmpty) {
+      params['q'] = cleaned;
+    }
+    final src = leadSource?.trim() ?? '';
+    if (src.isNotEmpty && src != 'all') {
+      params['lead_source'] = src;
+    }
+    final path = params.isEmpty
         ? '/contacts'
-        : '/contacts?q=${Uri.encodeQueryComponent(cleaned)}';
+        : '/contacts?${Uri(queryParameters: params).query}';
 
     final json = await apiClient.get(path, requiresAuth: true);
     final rawItems = json['items'];

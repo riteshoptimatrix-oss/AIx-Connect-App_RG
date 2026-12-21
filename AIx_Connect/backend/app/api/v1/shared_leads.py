@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
 from app.models.contact import (
+    LEAD_SOURCE_SHARED_QR,
     build_lead_share_url,
     new_contact_document,
     serialize_contact_document,
@@ -141,6 +142,7 @@ async def save_shared_lead_to_contacts(
         location_precision=str(source_doc.get("location_precision") or ""),
         location_source=str(source_doc.get("location_source") or ""),
         is_scanned_card=True,
+        lead_source=LEAD_SOURCE_SHARED_QR,
         client_request_id=import_request_id,
     )
     try:

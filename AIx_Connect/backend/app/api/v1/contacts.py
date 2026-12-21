@@ -43,6 +43,7 @@ async def list_contacts(
     q: Optional[str] = Query(default=None, max_length=100),
     area: Optional[str] = Query(default=None, max_length=150),
     plot_no: Optional[str] = Query(default=None, max_length=80),
+    lead_source: Optional[str] = Query(default=None, max_length=50),
     session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> ContactsListResponse:
@@ -59,6 +60,7 @@ async def list_contacts(
                     {"full_name": regex},
                     {"company": regex},
                     {"designation": regex},
+                    {"lead_category": regex},
                     {"email": regex},
                     {"phone_numbers": regex},
                     {"address": regex},
@@ -73,6 +75,30 @@ async def list_contacts(
     if plot_no and plot_no.strip():
         plot_regex = {"$regex": re.escape(plot_no.strip()), "$options": "i"}
         and_clauses.append({"$or": [{"plot_no": plot_regex}, {"address": plot_regex}]})
+    if lead_source and lead_source.strip() and lead_source.strip().lower() != "all":
+        src = lead_source.strip().lower()
+        if src == "scanned_card":
+            and_clauses.append(
+                {
+                    "$or": [
+                        {"lead_source": "scanned_card"},
+                        {"lead_source": {"$in": ["", None]}, "is_scanned_card": True},
+                        {"lead_source": {"$exists": False}, "is_scanned_card": True},
+                    ]
+                }
+            )
+        elif src == "manual":
+            and_clauses.append(
+                {
+                    "$or": [
+                        {"lead_source": "manual"},
+                        {"lead_source": {"$in": ["", None]}, "is_scanned_card": False},
+                        {"lead_source": {"$exists": False}, "is_scanned_card": False},
+                    ]
+                }
+            )
+        else:
+            and_clauses.append({"lead_source": src})
 
     if and_clauses:
         query_filter["$and"] = and_clauses

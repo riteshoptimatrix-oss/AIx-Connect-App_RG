@@ -49,6 +49,9 @@ class MapContact {
     this.locationSource = '',
     this.distanceKm,
     this.isScannedCard = true,
+    this.leadSource = '',
+    this.externalLeadId = '',
+    this.leadCategory = '',
     this.shareToken = '',
     this.shareUrl = '',
     this.sourceType = 'contact',
@@ -79,6 +82,9 @@ class MapContact {
   final String locationSource;
   final double? distanceKm;
   final bool isScannedCard;
+  final String leadSource;
+  final String externalLeadId;
+  final String leadCategory;
   final String shareToken;
   final String shareUrl;
   final String sourceType;
@@ -90,7 +96,26 @@ class MapContact {
   final bool isDiscovered;
 
   bool get isConnection => sourceType == 'connection';
+  bool get isLeadFinder => leadSource == 'leadfinder_agent';
   bool get isNetworkHighlight => isConnection || isDiscovered;
+
+  String get sourceDisplayLabel {
+    if (isConnection) return 'Connected';
+    switch (leadSource) {
+      case 'leadfinder_agent':
+        return 'LeadFinderAgent';
+      case 'scanned_card':
+        return 'Scanned Card';
+      case 'csv_import':
+        return 'Imported';
+      case 'shared_qr':
+        return 'QR Lead';
+      case 'manual':
+        return 'Manual';
+      default:
+        return isScannedCard ? 'Scanned Card' : 'Manual';
+    }
+  }
 
   String get effectiveShareUrl {
     if (shareUrl.isNotEmpty) return shareUrl;
@@ -140,6 +165,9 @@ class MapContact {
       locationSource: locationSource,
       distanceKm: distanceKm ?? this.distanceKm,
       isScannedCard: isScannedCard,
+      leadSource: leadSource,
+      externalLeadId: externalLeadId,
+      leadCategory: leadCategory,
       shareToken: shareToken,
       shareUrl: shareUrl,
       sourceType: sourceType,
@@ -186,6 +214,9 @@ class MapContact {
       locationSource: (json['location_source'] ?? '').toString(),
       distanceKm: rawDist is num ? rawDist.toDouble() : null,
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
+      leadSource: (json['lead_source'] ?? '').toString(),
+      externalLeadId: (json['external_lead_id'] ?? '').toString(),
+      leadCategory: (json['lead_category'] ?? '').toString(),
       shareToken: (json['share_token'] ?? '').toString(),
       shareUrl: (json['share_url'] ?? '').toString(),
       sourceType: (json['source_type'] ?? 'contact').toString(),

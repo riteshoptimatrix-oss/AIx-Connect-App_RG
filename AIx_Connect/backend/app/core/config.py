@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3-flash-preview"
 
+    # LeadFinderAgent Integration
+    INTEGRATION_ENCRYPTION_KEY: str = ""
+    LEADFINDER_API_BASE_URL: str = "https://leadfinder.easymsgsender.com"
+    LEADFINDER_TIMEOUT_SECONDS: float = 20.0
+
     # Location & Map Enrichment Pipeline
     NOMINATIM_USER_AGENT: str = "AIxConnect/1.0 (https://aix-connect-app-rg.onrender.com)"
     NOMINATIM_TIMEOUT_SECONDS: float = 6.0

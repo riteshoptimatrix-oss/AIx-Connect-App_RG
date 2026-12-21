@@ -612,3 +612,169 @@ String formatBytes(int bytes) {
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
   return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
 }
+
+class AdminLeadFinderSyncSummary {
+  const AdminLeadFinderSyncSummary({
+    this.totalFetched = 0,
+    this.importedCount = 0,
+    this.updatedCount = 0,
+    this.skippedCount = 0,
+    this.geocodedCount = 0,
+    this.invalidCount = 0,
+    this.durationMs = 0,
+  });
+
+  final int totalFetched;
+  final int importedCount;
+  final int updatedCount;
+  final int skippedCount;
+  final int geocodedCount;
+  final int invalidCount;
+  final int durationMs;
+
+  factory AdminLeadFinderSyncSummary.fromJson(Map<String, dynamic> json) {
+    return AdminLeadFinderSyncSummary(
+      totalFetched: (json['total_fetched'] as num?)?.toInt() ?? 0,
+      importedCount: (json['imported_count'] as num?)?.toInt() ?? 0,
+      updatedCount: (json['updated_count'] as num?)?.toInt() ?? 0,
+      skippedCount: (json['skipped_count'] as num?)?.toInt() ?? 0,
+      geocodedCount: (json['geocoded_count'] as num?)?.toInt() ?? 0,
+      invalidCount: (json['invalid_count'] as num?)?.toInt() ?? 0,
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdminLeadFinderSyncLogItem {
+  const AdminLeadFinderSyncLogItem({
+    required this.id,
+    required this.triggerType,
+    this.triggeredByEmail = '',
+    required this.status,
+    this.connectionStatus = '',
+    this.totalFetched = 0,
+    this.importedCount = 0,
+    this.updatedCount = 0,
+    this.skippedCount = 0,
+    this.geocodedCount = 0,
+    this.errorMessage = '',
+    this.durationMs = 0,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String triggerType;
+  final String triggeredByEmail;
+  final String status;
+  final String connectionStatus;
+  final int totalFetched;
+  final int importedCount;
+  final int updatedCount;
+  final int skippedCount;
+  final int geocodedCount;
+  final String errorMessage;
+  final int durationMs;
+  final DateTime createdAt;
+
+  factory AdminLeadFinderSyncLogItem.fromJson(Map<String, dynamic> json) {
+    return AdminLeadFinderSyncLogItem(
+      id: (json['id'] ?? '').toString(),
+      triggerType: (json['trigger_type'] ?? 'sync').toString(),
+      triggeredByEmail: (json['triggered_by_email'] ?? '').toString(),
+      status: (json['status'] ?? 'success').toString(),
+      connectionStatus: (json['connection_status'] ?? '').toString(),
+      totalFetched: (json['total_fetched'] as num?)?.toInt() ?? 0,
+      importedCount: (json['imported_count'] as num?)?.toInt() ?? 0,
+      updatedCount: (json['updated_count'] as num?)?.toInt() ?? 0,
+      skippedCount: (json['skipped_count'] as num?)?.toInt() ?? 0,
+      geocodedCount: (json['geocoded_count'] as num?)?.toInt() ?? 0,
+      errorMessage: (json['error_message'] ?? '').toString(),
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
+}
+
+class AdminLeadFinderConfigData {
+  const AdminLeadFinderConfigData({
+    this.provider = 'leadfinder_agent',
+    this.isEnabled = false,
+    this.hasApiKey = false,
+    this.apiKeyMasked = '',
+    this.allowAllUsers = true,
+    this.allowedUserEmails = const [],
+    this.connectionStatus = 'not_configured',
+    this.lastError = '',
+    this.lastValidatedAt,
+    this.lastSyncedAt,
+    this.cachedLeadsCount = 0,
+    this.lastSyncSummary,
+    this.recentLogs = const [],
+  });
+
+  final String provider;
+  final bool isEnabled;
+  final bool hasApiKey;
+  final String apiKeyMasked;
+  final bool allowAllUsers;
+  final List<String> allowedUserEmails;
+  final String connectionStatus;
+  final String lastError;
+  final DateTime? lastValidatedAt;
+  final DateTime? lastSyncedAt;
+  final int cachedLeadsCount;
+  final AdminLeadFinderSyncSummary? lastSyncSummary;
+  final List<AdminLeadFinderSyncLogItem> recentLogs;
+
+  String get statusLabel {
+    switch (connectionStatus) {
+      case 'connected':
+        return 'Connected';
+      case 'invalid_api_key':
+        return 'Invalid API Key';
+      case 'connection_failed':
+        return 'Connection Failed';
+      case 'disabled':
+        return 'Integration Disabled';
+      default:
+        return 'Not Configured';
+    }
+  }
+
+  factory AdminLeadFinderConfigData.fromJson(Map<String, dynamic> json) {
+    final rawAllowed = json['allowed_user_emails'];
+    final rawSummary = json['last_sync_summary'];
+    final rawLogs = json['recent_logs'];
+    return AdminLeadFinderConfigData(
+      provider: (json['provider'] ?? 'leadfinder_agent').toString(),
+      isEnabled: json['is_enabled'] as bool? ?? false,
+      hasApiKey: json['has_api_key'] as bool? ?? false,
+      apiKeyMasked: (json['api_key_masked'] ?? '').toString(),
+      allowAllUsers: json['allow_all_users'] as bool? ?? true,
+      allowedUserEmails: rawAllowed is List
+          ? rawAllowed.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      connectionStatus:
+          (json['connection_status'] ?? 'not_configured').toString(),
+      lastError: (json['last_error'] ?? '').toString(),
+      lastValidatedAt: json['last_validated_at'] is String
+          ? DateTime.tryParse(json['last_validated_at'] as String)
+          : null,
+      lastSyncedAt: json['last_synced_at'] is String
+          ? DateTime.tryParse(json['last_synced_at'] as String)
+          : null,
+      cachedLeadsCount: (json['cached_leads_count'] as num?)?.toInt() ?? 0,
+      lastSyncSummary: rawSummary is Map<String, dynamic>
+          ? AdminLeadFinderSyncSummary.fromJson(rawSummary)
+          : null,
+      recentLogs: rawLogs is List
+          ? rawLogs
+              .whereType<Map<String, dynamic>>()
+              .map(AdminLeadFinderSyncLogItem.fromJson)
+              .toList()
+          : const [],
+    );
+  }
+}

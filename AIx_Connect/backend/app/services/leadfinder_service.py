@@ -1,0 +1,1482 @@
+import asyncio
+import base64
+from datetime import datetime, timezone
+import hashlib
+import logging
+import math
+import re
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import HTTPException, status
+import httpx
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import DESCENDING, UpdateOne
+from pymongo.errors import BulkWriteError
+
+from app.core.config import get_settings
+from app.models.contact import (
+    LEAD_SOURCE_LEADFINDER,
+    new_contact_document,
+    serialize_contact_document,
+)
+from app.schemas.auth import UserResponse
+from app.schemas.leadfinder import (
+    AdminLeadFinderConfigResponse,
+    AdminLeadFinderConfigUpdateRequest,
+    AdminLeadFinderSyncResponse,
+    DashboardLeadFeedItem,
+    DashboardLeadsFeedResponse,
+    LeadFinderSyncLogItem,
+    LeadFinderSyncSummary,
+    UserLeadFinderStatusResponse,
+    UserLeadFinderSyncResponse,
+)
+from app.schemas.scan_card import ScannedContactResponse
+from app.services.activity_log_service import log_activity
+from app.services.location_service import (
+    extract_plot_and_area,
+    geocode_with_nominatim_detailed,
+)
+
+logger = logging.getLogger("aix_connect.leadfinder")
+
+PROVIDER_NAME = "leadfinder_agent"
+_PLUS_CODE_PREFIX_RE = re.compile(r"^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}[\s,]+", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_MAX_PAGES_PER_SYNC = 250
+_MAX_INLINE_GEOCODES = 15
+
+
+def _get_fernet() -> Fernet:
+    """Derive deterministic Fernet cipher from configured encryption key or JWT secret."""
+    settings = get_settings()
+    raw_secret = (settings.INTEGRATION_ENCRYPTION_KEY or "").strip()
+    if raw_secret:
+        try:
+            # Accept an already valid Fernet key directly
+            return Fernet(raw_secret.encode("utf-8"))
+        except Exception:
+            digest = hashlib.sha256(raw_secret.encode("utf-8")).digest()
+            return Fernet(base64.urlsafe_b64encode(digest))
+    seed = f"{settings.JWT_SECRET_KEY}::aix_connect_integration_secret_v1"
+    digest = hashlib.sha256(seed.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_api_key(api_key: str) -> str:
+    """Encrypt a plaintext API key using authenticated Fernet symmetric encryption."""
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("API key cannot be empty.")
+    token = _get_fernet().encrypt(cleaned.encode("utf-8"))
+    return token.decode("utf-8")
+
+
+def decrypt_api_key(encrypted_token: str) -> str:
+    """Decrypt a stored encrypted API key safely."""
+    if not encrypted_token:
+        raise ValueError("API key is not configured.")
+    try:
+        raw = _get_fernet().decrypt(encrypted_token.encode("utf-8"))
+        return raw.decode("utf-8")
+    except InvalidToken as exc:
+        raise ValueError(
+            "Stored API key could not be decrypted. Please re-enter and save the API key."
+        ) from exc
+
+
+def mask_api_key(raw_key: str) -> str:
+    """Produce a safe non-reversible display mask for an API key."""
+    cleaned = (raw_key or "").strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) <= 8:
+        return "••••" + cleaned[-2:]
+    return f"{cleaned[:8]}••••{cleaned[-4:]}"
+
+
+def _clean_digits(phone: str) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) > 10 and digits.startswith("91"):
+        return digits[-10:]
+    if len(digits) > 10 and digits.startswith("0"):
+        return digits.lstrip("0")
+    return digits
+
+
+def _merge_phone_numbers(raw: Dict[str, Any]) -> List[str]:
+    """Merge primary_phone, phone, whatsapp_number, all_phones, phones cleanly."""
+    candidates: List[str] = []
+    for key in ("primary_phone", "phone", "whatsapp_number"):
+        val = raw.get(key)
+        if isinstance(val, str) and val.strip():
+            candidates.append(val.strip())
+    for list_key in ("all_phones", "phones"):
+        vals = raw.get(list_key)
+        if isinstance(vals, list):
+            for item in vals:
+                if item is not None and str(item).strip():
+                    candidates.append(str(item).strip())
+
+    seen_keys: set[str] = set()
+    unique: List[str] = []
+    for phone in candidates:
+        cleaned = " ".join(phone.split()).strip()
+        if not cleaned:
+            continue
+        digits = _clean_digits(cleaned)
+        dedupe_key = digits if len(digits) >= 7 else cleaned.lower()
+        if dedupe_key not in seen_keys:
+            seen_keys.add(dedupe_key)
+            unique.append(cleaned[:40])
+    return unique[:10]
+
+
+def _parse_valid_coords(raw_lat: Any, raw_lng: Any) -> Optional[Tuple[float, float]]:
+    if raw_lat is None or raw_lng is None:
+        return None
+    try:
+        lat = float(raw_lat)
+        lng = float(raw_lng)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lng)):
+        return None
+    if lat == 0.0 and lng == 0.0:
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+        return None
+    return lat, lng
+
+
+def _build_display_address(raw: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    """Build clean display address, geocoding query, area, and plot_no from lead fields."""
+    raw_address = " ".join(str(raw.get("address") or "").split()).strip()
+    raw_area = " ".join(str(raw.get("area") or "").split()).strip()
+    city = " ".join(str(raw.get("city") or "").split()).strip()
+    state = " ".join(str(raw.get("state") or "").split()).strip()
+    country = " ".join(str(raw.get("country") or "").split()).strip()
+
+    fallback_parts: List[str] = []
+    seen_lower: set[str] = set()
+    for part in (raw_area, city, state, country):
+        if part and part.lower() not in seen_lower:
+            seen_lower.add(part.lower())
+            fallback_parts.append(part)
+
+    display_address = raw_address if raw_address else ", ".join(fallback_parts)
+
+    extracted_area, extracted_plot = extract_plot_and_area(
+        address=raw_address,
+        existing_area=raw_area,
+        existing_plot_no="",
+    )
+    area = extracted_area or raw_area or city
+
+    # Build normalized geocoding address (strip Google Plus Code prefixes for OSM Nominatim)
+    cleaned_for_geo = _PLUS_CODE_PREFIX_RE.sub("", raw_address).strip(" ,")
+    geo_parts: List[str] = []
+    geo_seen: set[str] = set()
+    for part in (cleaned_for_geo, raw_area, city, state, country):
+        if not part:
+            continue
+        low = part.lower()
+        if any(low in existing for existing in geo_seen):
+            continue
+        geo_seen.add(low)
+        geo_parts.append(part)
+    geocode_query = ", ".join(geo_parts)
+
+    return display_address[:500], geocode_query[:500], area[:150], extracted_plot[:80]
+
+
+def normalize_lead_record(raw: Any) -> Optional[Dict[str, Any]]:
+    """Validate and normalize a single LeadFinderAgent API lead object."""
+    if not isinstance(raw, dict):
+        return None
+    ext_id = str(raw.get("id") or "").strip()
+    if not ext_id:
+        return None
+
+    name = " ".join(str(raw.get("name") or "").split()).strip()
+    business_name = " ".join(str(raw.get("business_name") or "").split()).strip()
+    full_name = (name or business_name)[:120]
+    company = (business_name or name)[:150]
+    if not full_name:
+        return None
+
+    category = " ".join(str(raw.get("category") or "").split()).strip()[:150]
+    source_user_id = str(raw.get("user_id") or "").strip()
+    phones = _merge_phone_numbers(raw)
+
+    raw_email = str(raw.get("email") or "").strip().lower()
+    email = raw_email[:254] if raw_email and _EMAIL_RE.match(raw_email) else ""
+
+    website = str(raw.get("website") or "").strip()[:255]
+    display_address, geocode_query, area, plot_no = _build_display_address(raw)
+    coords = _parse_valid_coords(raw.get("latitude"), raw.get("longitude"))
+
+    lat = coords[0] if coords else None
+    lng = coords[1] if coords else None
+    map_url = (
+        f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+        if coords is not None
+        else ""
+    )
+    location_precision = "exact" if coords is not None else ""
+    location_source = "leadfinder_api" if coords is not None else ""
+
+    note_parts: List[str] = ["Source: LeadFinderAgent"]
+    if category:
+        note_parts.append(f"Category: {category}")
+    whatsapp = str(raw.get("whatsapp_number") or "").strip()
+    if whatsapp:
+        note_parts.append(f"WhatsApp: {whatsapp}")
+    loc_summary = ", ".join(
+        p
+        for p in (
+            str(raw.get("city") or "").strip(),
+            str(raw.get("state") or "").strip(),
+            str(raw.get("country") or "").strip(),
+        )
+        if p
+    )
+    if loc_summary:
+        note_parts.append(f"Region: {loc_summary}")
+    other_info = " | ".join(note_parts)[:1000]
+
+    hash_payload = "|".join(
+        [
+            full_name,
+            company,
+            category,
+            ",".join(phones),
+            email,
+            website,
+            display_address,
+            area,
+            plot_no,
+            f"{lat:.7f}" if lat is not None else "",
+            f"{lng:.7f}" if lng is not None else "",
+        ]
+    )
+    lead_hash = hashlib.sha256(hash_payload.encode("utf-8")).hexdigest()
+
+    return {
+        "external_lead_id": ext_id,
+        "source_user_id": source_user_id,
+        "full_name": full_name,
+        "company": company,
+        "designation": category,
+        "lead_category": category,
+        "phone_numbers": phones,
+        "email": email,
+        "website": website,
+        "address": display_address,
+        "geocode_query": geocode_query,
+        "area": area,
+        "plot_no": plot_no,
+        "latitude": lat,
+        "longitude": lng,
+        "map_url": map_url,
+        "location_precision": location_precision,
+        "location_source": location_source,
+        "other_info": other_info,
+        "lead_hash": lead_hash,
+    }
+
+
+class LeadFinderClientError(Exception):
+    """Structured error raised when communicating with LeadFinderAgent API."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        connection_status: str = "connection_failed",
+        http_status: int = 502,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.connection_status = connection_status
+        self.http_status = http_status
+
+
+class LeadFinderService:
+    """Manages secure LeadFinderAgent configuration, validation, geocoding, and sync."""
+
+    def __init__(self, db: AsyncIOMotorDatabase) -> None:
+        self.db = db
+        self.configs = db["integration_configs"]
+        self.cache = db["leadfinder_leads_cache"]
+        self.sync_logs = db["leadfinder_sync_logs"]
+        self.geocode_cache = db["geocode_cache"]
+        self.contacts = db["contacts"]
+
+    async def _get_config_doc(self) -> Optional[Dict[str, Any]]:
+        return await self.configs.find_one({"provider": PROVIDER_NAME})
+
+    async def _get_recent_logs(self, limit: int = 12) -> List[LeadFinderSyncLogItem]:
+        docs = (
+            await self.sync_logs.find({})
+            .sort("created_at", DESCENDING)
+            .limit(limit)
+            .to_list(length=limit)
+        )
+        items: List[LeadFinderSyncLogItem] = []
+        for d in docs:
+            items.append(
+                LeadFinderSyncLogItem(
+                    id=str(d["_id"]),
+                    trigger_type=str(d.get("trigger_type") or "sync"),
+                    triggered_by_user_id=d.get("triggered_by_user_id"),
+                    triggered_by_email=str(d.get("triggered_by_email") or ""),
+                    status=str(d.get("status") or "success"),
+                    connection_status=str(d.get("connection_status") or ""),
+                    total_fetched=int(d.get("total_fetched") or 0),
+                    imported_count=int(d.get("imported_count") or 0),
+                    updated_count=int(d.get("updated_count") or 0),
+                    skipped_count=int(d.get("skipped_count") or 0),
+                    geocoded_count=int(d.get("geocoded_count") or 0),
+                    invalid_count=int(d.get("invalid_count") or 0),
+                    error_message=str(d.get("error_message") or ""),
+                    duration_ms=int(d.get("duration_ms") or 0),
+                    created_at=d["created_at"],
+                )
+            )
+        return items
+
+    async def _serialize_admin_config(
+        self, doc: Optional[Dict[str, Any]]
+    ) -> AdminLeadFinderConfigResponse:
+        cached_count = await self.cache.count_documents({})
+        recent_logs = await self._get_recent_logs(limit=12)
+        if doc is None:
+            return AdminLeadFinderConfigResponse(
+                cached_leads_count=cached_count,
+                recent_logs=recent_logs,
+            )
+
+        is_enabled = bool(doc.get("is_enabled", False))
+        has_api_key = bool(doc.get("api_key_encrypted"))
+        conn_status = str(doc.get("connection_status") or "not_configured")
+        if not has_api_key:
+            conn_status = "not_configured"
+        elif not is_enabled:
+            conn_status = "disabled"
+
+        raw_summary = doc.get("last_sync_summary")
+        last_summary = (
+            LeadFinderSyncSummary(**raw_summary)
+            if isinstance(raw_summary, dict)
+            else None
+        )
+        return AdminLeadFinderConfigResponse(
+            provider=PROVIDER_NAME,
+            is_enabled=is_enabled,
+            has_api_key=has_api_key,
+            api_key_masked=str(doc.get("api_key_masked") or ""),
+            allow_all_users=bool(doc.get("allow_all_users", True)),
+            allowed_user_emails=list(doc.get("allowed_user_emails") or []),
+            connection_status=conn_status,  # type: ignore[arg-type]
+            last_error=str(doc.get("last_error") or ""),
+            last_validated_at=doc.get("last_validated_at"),
+            last_synced_at=doc.get("last_synced_at"),
+            cached_leads_count=cached_count,
+            last_sync_summary=last_summary,
+            recent_logs=recent_logs,
+        )
+
+    async def get_admin_config(self) -> AdminLeadFinderConfigResponse:
+        doc = await self._get_config_doc()
+        return await self._serialize_admin_config(doc)
+
+    async def fetch_leads_from_upstream(
+        self,
+        api_key: str,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Fetch all authorized leads from LeadFinderAgent API with pagination and retry handling."""
+        settings = get_settings()
+        base_url = settings.LEADFINDER_API_BASE_URL.rstrip("/")
+        url = f"{base_url}/api/v1/ai-x/leads"
+        headers = {
+            "Authorization": f"Bearer {api_key.strip()}",
+            "Accept": "application/json",
+        }
+        timeout = httpx.Timeout(settings.LEADFINDER_TIMEOUT_SECONDS, connect=10.0)
+
+        all_raw_leads: List[Dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        page = 1
+        total_pages = 1
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            while page <= total_pages and page <= _MAX_PAGES_PER_SYNC:
+                params: Dict[str, Any] = {"all": "true"}
+                if page > 1:
+                    params["page"] = page
+
+                resp = await self._request_with_retries(
+                    client, url, headers=headers, params=params
+                )
+                payload = self._validate_upstream_response(resp)
+                batch = payload.get("data") or []
+
+                new_in_batch = 0
+                for item in batch:
+                    if isinstance(item, dict):
+                        item_id = str(item.get("id") or "").strip()
+                        if item_id:
+                            if item_id in seen_ids:
+                                continue
+                            seen_ids.add(item_id)
+                        all_raw_leads.append(item)
+                        new_in_batch += 1
+
+                pagination = payload.get("pagination")
+                if isinstance(pagination, dict):
+                    raw_tp = pagination.get("total_pages")
+                    if isinstance(raw_tp, int) and raw_tp > 1:
+                        total_pages = min(raw_tp, _MAX_PAGES_PER_SYNC)
+                if page > 1 and new_in_batch == 0:
+                    # Guard against servers ignoring `page` when `all=true`
+                    break
+                page += 1
+
+        normalized: List[Dict[str, Any]] = []
+        invalid_count = 0
+        for raw in all_raw_leads:
+            norm = normalize_lead_record(raw)
+            if norm is None:
+                invalid_count += 1
+                continue
+            normalized.append(norm)
+        return normalized, invalid_count
+
+    async def _request_with_retries(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        headers: Dict[str, str],
+        params: Dict[str, Any],
+    ) -> httpx.Response:
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                resp = await client.get(url, headers=headers, params=params)
+            except httpx.TimeoutException as exc:
+                if attempt < max_attempts:
+                    await asyncio.sleep(0.6 * attempt)
+                    continue
+                raise LeadFinderClientError(
+                    "LeadFinderAgent API request timed out.",
+                    connection_status="connection_failed",
+                    http_status=504,
+                ) from exc
+            except httpx.HTTPError as exc:
+                if attempt < max_attempts:
+                    await asyncio.sleep(0.5 * attempt)
+                    continue
+                raise LeadFinderClientError(
+                    "Unable to connect to LeadFinderAgent API.",
+                    connection_status="connection_failed",
+                    http_status=502,
+                ) from exc
+
+            if resp.status_code in (401, 403):
+                msg = self._safe_upstream_error_message(
+                    resp, default="Invalid LeadFinderAgent API key."
+                )
+                raise LeadFinderClientError(
+                    msg,
+                    connection_status="invalid_api_key",
+                    http_status=502,
+                )
+            if resp.status_code == 429:
+                if attempt < max_attempts:
+                    retry_after = resp.headers.get("Retry-After", "")
+                    delay = min(float(retry_after), 5.0) if retry_after.isdigit() else 1.0 * attempt
+                    await asyncio.sleep(delay)
+                    continue
+                raise LeadFinderClientError(
+                    "LeadFinderAgent API rate limit reached. Please retry shortly.",
+                    connection_status="connection_failed",
+                    http_status=429,
+                )
+            if resp.status_code >= 500:
+                if attempt < max_attempts:
+                    await asyncio.sleep(0.8 * attempt)
+                    continue
+                raise LeadFinderClientError(
+                    f"LeadFinderAgent server returned HTTP {resp.status_code}.",
+                    connection_status="connection_failed",
+                    http_status=502,
+                )
+            if resp.status_code >= 400:
+                msg = self._safe_upstream_error_message(
+                    resp,
+                    default=f"LeadFinderAgent API rejected request (HTTP {resp.status_code}).",
+                )
+                raise LeadFinderClientError(
+                    msg,
+                    connection_status="connection_failed",
+                    http_status=502,
+                )
+            return resp
+
+        raise LeadFinderClientError(
+            "Unable to connect to LeadFinderAgent API.",
+            connection_status="connection_failed",
+            http_status=502,
+        )
+
+    @staticmethod
+    def _safe_upstream_error_message(resp: httpx.Response, default: str) -> str:
+        try:
+            body = resp.json()
+            if isinstance(body, dict):
+                err = body.get("error")
+                if isinstance(err, dict) and err.get("message"):
+                    return str(err["message"])[:200]
+                if body.get("message"):
+                    return str(body["message"])[:200]
+        except Exception:
+            pass
+        return default
+
+    @staticmethod
+    def _validate_upstream_response(resp: httpx.Response) -> Dict[str, Any]:
+        try:
+            payload = resp.json()
+        except Exception as exc:
+            raise LeadFinderClientError(
+                "LeadFinderAgent API returned an invalid non-JSON response.",
+                connection_status="connection_failed",
+                http_status=502,
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise LeadFinderClientError(
+                "LeadFinderAgent API returned an unexpected payload format.",
+                connection_status="connection_failed",
+                http_status=502,
+            )
+
+        if payload.get("success") is not True:
+            msg = str(payload.get("message") or "LeadFinderAgent API reported an error.")[:200]
+            err_code = ""
+            if isinstance(payload.get("error"), dict):
+                err_code = str(payload["error"].get("code") or "").upper()
+            is_auth_err = (
+                err_code in {"UNAUTHORIZED", "FORBIDDEN", "INVALID_API_KEY"}
+                or "api key" in msg.lower()
+                or "unauthorized" in msg.lower()
+            )
+            raise LeadFinderClientError(
+                msg,
+                connection_status="invalid_api_key" if is_auth_err else "connection_failed",
+                http_status=502,
+            )
+
+        data = payload.get("data")
+        if not isinstance(data, list):
+            raise LeadFinderClientError(
+                "LeadFinderAgent API response is missing the leads list.",
+                connection_status="connection_failed",
+                http_status=502,
+            )
+        return payload
+
+    async def _resolve_missing_coordinates_with_cache(
+        self, leads: List[Dict[str, Any]]
+    ) -> int:
+        """
+        Geocode only leads missing valid coordinates that have a sufficient address,
+        reusing `geocode_cache` and `leadfinder_leads_cache` to avoid repeat lookups.
+        """
+        missing = [
+            lead
+            for lead in leads
+            if (lead["latitude"] is None or lead["longitude"] is None)
+            and lead["geocode_query"]
+        ]
+        if not missing:
+            return 0
+
+        # Check cached lead coordinates first
+        ext_ids = [lead["external_lead_id"] for lead in missing]
+        cached_leads: Dict[str, Dict[str, Any]] = {}
+        async for cdoc in self.cache.find(
+            {"external_lead_id": {"$in": ext_ids}},
+            {"external_lead_id": 1, "latitude": 1, "longitude": 1, "map_url": 1, "location_precision": 1, "location_source": 1},
+        ):
+            cached_leads[str(cdoc["external_lead_id"])] = cdoc
+
+        still_missing: List[Dict[str, Any]] = []
+        for lead in missing:
+            cached = cached_leads.get(lead["external_lead_id"])
+            if cached and cached.get("latitude") is not None and cached.get("longitude") is not None:
+                lead["latitude"] = float(cached["latitude"])
+                lead["longitude"] = float(cached["longitude"])
+                lead["map_url"] = str(cached.get("map_url") or "")
+                lead["location_precision"] = str(cached.get("location_precision") or "street")
+                lead["location_source"] = str(cached.get("location_source") or "geocode_cache")
+            else:
+                still_missing.append(lead)
+
+        if not still_missing:
+            return 0
+
+        address_keys = list({lead["geocode_query"].lower() for lead in still_missing})
+        geo_hits: Dict[str, Dict[str, Any]] = {}
+        async for gdoc in self.geocode_cache.find({"address_key": {"$in": address_keys}}):
+            geo_hits[str(gdoc["address_key"])] = gdoc
+
+        geocoded_now = 0
+        new_lookups = 0
+        now = datetime.now(timezone.utc)
+
+        for lead in still_missing:
+            addr_key = lead["geocode_query"].lower()
+            cached_geo = geo_hits.get(addr_key)
+            if cached_geo is not None:
+                if (
+                    cached_geo.get("found")
+                    and cached_geo.get("latitude") is not None
+                    and cached_geo.get("longitude") is not None
+                ):
+                    lat = float(cached_geo["latitude"])
+                    lng = float(cached_geo["longitude"])
+                    lead["latitude"] = lat
+                    lead["longitude"] = lng
+                    lead["location_precision"] = str(cached_geo.get("precision") or "street")
+                    lead["location_source"] = str(cached_geo.get("source") or "nominatim")
+                    lead["map_url"] = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+                continue
+
+            if new_lookups >= _MAX_INLINE_GEOCODES:
+                continue
+            new_lookups += 1
+
+            hit = None
+            try:
+                hit = await geocode_with_nominatim_detailed(
+                    address=lead["geocode_query"],
+                    area=lead["area"],
+                    company=lead["company"],
+                )
+            except Exception as exc:
+                logger.warning("Lead geocoding skipped for '%s': %s", addr_key[:60], exc)
+
+            if hit is not None:
+                lat, lng, prec, src = hit
+                lead["latitude"] = lat
+                lead["longitude"] = lng
+                lead["location_precision"] = prec
+                lead["location_source"] = src
+                lead["map_url"] = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+                geocoded_now += 1
+                geo_doc = {
+                    "address_key": addr_key,
+                    "found": True,
+                    "latitude": lat,
+                    "longitude": lng,
+                    "precision": prec,
+                    "source": src,
+                    "updated_at": now,
+                }
+            else:
+                geo_doc = {
+                    "address_key": addr_key,
+                    "found": False,
+                    "latitude": None,
+                    "longitude": None,
+                    "precision": "",
+                    "source": "geocode_unavailable",
+                    "updated_at": now,
+                }
+
+            geo_hits[addr_key] = geo_doc
+            await self.geocode_cache.update_one(
+                {"address_key": addr_key},
+                {"$set": geo_doc},
+                upsert=True,
+            )
+
+        return geocoded_now
+
+    async def _upsert_cache(
+        self, leads: List[Dict[str, Any]], synced_at: datetime
+    ) -> Tuple[int, int, int]:
+        """Update shared LeadFinder cache incrementally and return (new, updated, skipped)."""
+        if not leads:
+            return 0, 0, 0
+
+        existing_hashes: Dict[str, Tuple[str, bool]] = {}
+        ext_ids = [lead["external_lead_id"] for lead in leads]
+        async for doc in self.cache.find(
+            {"external_lead_id": {"$in": ext_ids}},
+            {"external_lead_id": 1, "lead_hash": 1, "latitude": 1},
+        ):
+            existing_hashes[str(doc["external_lead_id"])] = (
+                str(doc.get("lead_hash") or ""),
+                doc.get("latitude") is not None,
+            )
+
+        ops: List[UpdateOne] = []
+        imported = 0
+        updated = 0
+        skipped = 0
+
+        for lead in leads:
+            ext_id = lead["external_lead_id"]
+            existing = existing_hashes.get(ext_id)
+            if existing is None:
+                imported += 1
+            else:
+                old_hash, had_coords = existing
+                coords_upgraded = not had_coords and lead["latitude"] is not None
+                if old_hash != lead["lead_hash"] or coords_upgraded:
+                    updated += 1
+                else:
+                    skipped += 1
+                    continue
+
+            ops.append(
+                UpdateOne(
+                    {"external_lead_id": ext_id},
+                    {
+                        "$set": {
+                            **lead,
+                            "synced_at": synced_at,
+                            "updated_at": synced_at,
+                        },
+                        "$setOnInsert": {"created_at": synced_at},
+                    },
+                    upsert=True,
+                )
+            )
+
+        if ops:
+            await self.cache.bulk_write(ops, ordered=False)
+        return imported, updated, skipped
+
+    async def _sync_leads_to_user_contacts(
+        self,
+        *,
+        user_id: str,
+        leads: List[Dict[str, Any]],
+        synced_at: datetime,
+    ) -> Tuple[int, int, int]:
+        """Idempotently upsert normalized LeadFinder leads into a user's `contacts` collection."""
+        if not leads:
+            return 0, 0, 0
+
+        existing_by_ext: Dict[str, Dict[str, Any]] = {}
+        existing_by_email: Dict[str, Dict[str, Any]] = {}
+        existing_by_name_phone: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+        async for doc in self.contacts.find(
+            {"user_id": user_id},
+            {
+                "_id": 1,
+                "external_lead_id": 1,
+                "client_request_id": 1,
+                "external_lead_hash": 1,
+                "full_name": 1,
+                "email": 1,
+                "phone_numbers": 1,
+                "latitude": 1,
+                "longitude": 1,
+                "map_url": 1,
+                "address": 1,
+                "area": 1,
+                "plot_no": 1,
+                "website": 1,
+                "company": 1,
+                "lead_source": 1,
+            },
+        ):
+            ext_id = str(doc.get("external_lead_id") or "").strip()
+            if not ext_id:
+                req_id = str(doc.get("client_request_id") or "")
+                if req_id.startswith("leadfinder:"):
+                    ext_id = req_id.split("leadfinder:", 1)[1].strip()
+            if ext_id:
+                existing_by_ext[ext_id] = doc
+
+            em = str(doc.get("email") or "").strip().lower()
+            if em:
+                existing_by_email[em] = doc
+
+            name_key = " ".join(str(doc.get("full_name") or "").lower().split())
+            for ph in doc.get("phone_numbers") or []:
+                d = _clean_digits(str(ph))
+                if name_key and len(d) >= 7:
+                    existing_by_name_phone[(name_key, d)] = doc
+
+        update_ops: List[UpdateOne] = []
+        new_docs: List[Dict[str, Any]] = []
+        imported = 0
+        updated = 0
+        skipped = 0
+
+        for lead in leads:
+            ext_id = lead["external_lead_id"]
+            existing = existing_by_ext.get(ext_id)
+            if existing is not None:
+                old_hash = str(existing.get("external_lead_hash") or "")
+                had_coords = (
+                    existing.get("latitude") is not None
+                    and existing.get("longitude") is not None
+                )
+                coords_upgraded = not had_coords and lead["latitude"] is not None
+                if old_hash != lead["lead_hash"] or coords_upgraded:
+                    update_fields: Dict[str, Any] = {
+                        "full_name": lead["full_name"],
+                        "company": lead["company"],
+                        "designation": lead["designation"],
+                        "lead_category": lead["lead_category"],
+                        "phone_numbers": lead["phone_numbers"],
+                        "email": lead["email"],
+                        "website": lead["website"],
+                        "address": lead["address"],
+                        "area": lead["area"],
+                        "plot_no": lead["plot_no"],
+                        "other_info": lead["other_info"],
+                        "external_lead_hash": lead["lead_hash"],
+                        "external_lead_id": ext_id,
+                        "external_source_user_id": lead["source_user_id"],
+                        "lead_source": LEAD_SOURCE_LEADFINDER,
+                        "synced_at": synced_at,
+                        "updated_at": synced_at,
+                    }
+                    if lead["latitude"] is not None and lead["longitude"] is not None:
+                        update_fields["latitude"] = lead["latitude"]
+                        update_fields["longitude"] = lead["longitude"]
+                        update_fields["map_url"] = lead["map_url"]
+                        update_fields["location_precision"] = lead["location_precision"]
+                        update_fields["location_source"] = lead["location_source"]
+                    update_ops.append(
+                        UpdateOne({"_id": existing["_id"]}, {"$set": update_fields})
+                    )
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
+            # Secondary duplicate detection against manual/scanned/imported contacts
+            dup_doc = None
+            if lead["email"] and lead["email"] in existing_by_email:
+                dup_doc = existing_by_email[lead["email"]]
+            if dup_doc is None and lead["phone_numbers"]:
+                name_key = " ".join(lead["full_name"].lower().split())
+                for ph in lead["phone_numbers"]:
+                    d = _clean_digits(ph)
+                    if name_key and len(d) >= 7 and (name_key, d) in existing_by_name_phone:
+                        dup_doc = existing_by_name_phone[(name_key, d)]
+                        break
+
+            if dup_doc is not None:
+                # Enrich missing location fields on existing contact without duplicating
+                patch: Dict[str, Any] = {}
+                if (
+                    (dup_doc.get("latitude") is None or dup_doc.get("longitude") is None)
+                    and lead["latitude"] is not None
+                    and lead["longitude"] is not None
+                ):
+                    patch["latitude"] = lead["latitude"]
+                    patch["longitude"] = lead["longitude"]
+                    patch["map_url"] = lead["map_url"]
+                    patch["location_precision"] = lead["location_precision"]
+                    patch["location_source"] = lead["location_source"]
+                if not dup_doc.get("address") and lead["address"]:
+                    patch["address"] = lead["address"]
+                if not dup_doc.get("area") and lead["area"]:
+                    patch["area"] = lead["area"]
+                if not dup_doc.get("website") and lead["website"]:
+                    patch["website"] = lead["website"]
+                if patch:
+                    patch["updated_at"] = synced_at
+                    update_ops.append(UpdateOne({"_id": dup_doc["_id"]}, {"$set": patch}))
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
+            doc = new_contact_document(
+                user_id=user_id,
+                full_name=lead["full_name"],
+                company=lead["company"],
+                designation=lead["designation"],
+                phone_numbers=lead["phone_numbers"],
+                email=lead["email"],
+                website=lead["website"],
+                address=lead["address"],
+                other_info=lead["other_info"],
+                area=lead["area"],
+                plot_no=lead["plot_no"],
+                latitude=lead["latitude"],
+                longitude=lead["longitude"],
+                map_url=lead["map_url"],
+                location_precision=lead["location_precision"],
+                location_source=lead["location_source"],
+                is_scanned_card=False,
+                lead_source=LEAD_SOURCE_LEADFINDER,
+                external_lead_id=ext_id,
+                external_source_user_id=lead["source_user_id"],
+                lead_category=lead["lead_category"],
+                external_lead_hash=lead["lead_hash"],
+                synced_at=synced_at,
+                client_request_id=f"leadfinder:{ext_id}",
+            )
+            doc["geocode_attempted"] = True
+            new_docs.append(doc)
+            existing_by_ext[ext_id] = doc
+            if lead["email"]:
+                existing_by_email[lead["email"]] = doc
+            imported += 1
+
+        if update_ops:
+            await self.contacts.bulk_write(update_ops, ordered=False)
+        if new_docs:
+            try:
+                await self.contacts.insert_many(new_docs, ordered=False)
+            except BulkWriteError as exc:
+                # Duplicate key collisions under concurrent requests are safely counted as skipped
+                write_errors = exc.details.get("writeErrors") or []
+                dup_errors = sum(1 for e in write_errors if e.get("code") == 11000)
+                if dup_errors != len(write_errors):
+                    raise
+                imported = max(0, imported - dup_errors)
+                skipped += dup_errors
+
+        return imported, updated, skipped
+
+    async def _write_sync_log(
+        self,
+        *,
+        trigger_type: str,
+        user: UserResponse,
+        sync_status: str,
+        connection_status: str,
+        summary: LeadFinderSyncSummary,
+        error_message: str = "",
+    ) -> None:
+        await self.sync_logs.insert_one(
+            {
+                "trigger_type": trigger_type,
+                "triggered_by_user_id": user.id,
+                "triggered_by_email": str(user.email).lower(),
+                "status": sync_status,
+                "connection_status": connection_status,
+                "total_fetched": summary.total_fetched,
+                "imported_count": summary.imported_count,
+                "updated_count": summary.updated_count,
+                "skipped_count": summary.skipped_count,
+                "geocoded_count": summary.geocoded_count,
+                "invalid_count": summary.invalid_count,
+                "error_message": (error_message or "")[:500],
+                "duration_ms": summary.duration_ms,
+                "created_at": datetime.now(timezone.utc),
+            }
+        )
+
+    async def update_admin_config(
+        self,
+        payload: AdminLeadFinderConfigUpdateRequest,
+        admin: UserResponse,
+    ) -> AdminLeadFinderConfigResponse:
+        now = datetime.now(timezone.utc)
+        existing = await self._get_config_doc()
+
+        encrypted_key = existing.get("api_key_encrypted", "") if existing else ""
+        masked_key = existing.get("api_key_masked", "") if existing else ""
+
+        incoming_key = (payload.api_key or "").strip()
+        if incoming_key:
+            encrypted_key = encrypt_api_key(incoming_key)
+            masked_key = mask_api_key(incoming_key)
+
+        allowed_emails = sorted(
+            {
+                e.strip().lower()
+                for e in payload.allowed_user_emails
+                if e and "@" in e
+            }
+        )
+
+        if not encrypted_key:
+            conn_status = "not_configured"
+            last_error = "API key has not been configured yet." if payload.is_enabled else ""
+            validated_at = None
+        elif not payload.is_enabled:
+            conn_status = "disabled"
+            last_error = ""
+            validated_at = existing.get("last_validated_at") if existing else None
+        elif payload.validate_connection:
+            plaintext = decrypt_api_key(encrypted_key)
+            conn_status, last_error = await self._validate_key_live(plaintext)
+            validated_at = now
+        else:
+            conn_status = str(
+                (existing or {}).get("connection_status") or "connected"
+            )
+            last_error = ""
+            validated_at = (existing or {}).get("last_validated_at")
+
+        update_doc = {
+            "provider": PROVIDER_NAME,
+            "api_key_encrypted": encrypted_key,
+            "api_key_masked": masked_key,
+            "is_enabled": bool(payload.is_enabled),
+            "allow_all_users": bool(payload.allow_all_users),
+            "allowed_user_emails": allowed_emails,
+            "connection_status": conn_status,
+            "last_error": last_error,
+            "last_validated_at": validated_at,
+            "updated_by": admin.id,
+            "updated_at": now,
+        }
+        await self.configs.update_one(
+            {"provider": PROVIDER_NAME},
+            {"$set": update_doc, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+
+        await log_activity(
+            self.db,
+            action="ADMIN_LEADFINDER_CONFIG_UPDATED",
+            module="admin",
+            status="success" if conn_status in {"connected", "disabled"} else "warning",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=(
+                f"Updated LeadFinderAgent integration "
+                f"(enabled={payload.is_enabled}, status={conn_status})."
+            ),
+            metadata={
+                "is_enabled": payload.is_enabled,
+                "connection_status": conn_status,
+                "allow_all_users": payload.allow_all_users,
+                "allowed_emails_count": len(allowed_emails),
+            },
+        )
+        return await self.get_admin_config()
+
+    async def _validate_key_live(self, api_key: str) -> Tuple[str, str]:
+        try:
+            await self.fetch_leads_from_upstream(api_key)
+            return "connected", ""
+        except LeadFinderClientError as exc:
+            return exc.connection_status, exc.message
+
+    async def validate_admin_key(
+        self,
+        admin: UserResponse,
+        override_api_key: Optional[str] = None,
+    ) -> AdminLeadFinderConfigResponse:
+        now = datetime.now(timezone.utc)
+        doc = await self._get_config_doc()
+        candidate_key = (override_api_key or "").strip()
+
+        if not candidate_key:
+            if not doc or not doc.get("api_key_encrypted"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter an API key first.",
+                )
+            try:
+                candidate_key = decrypt_api_key(doc["api_key_encrypted"])
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+
+        conn_status, last_error = await self._validate_key_live(candidate_key)
+        updates: Dict[str, Any] = {
+            "connection_status": conn_status if (doc is None or doc.get("is_enabled", True)) else "disabled",
+            "last_error": last_error,
+            "last_validated_at": now,
+            "updated_by": admin.id,
+            "updated_at": now,
+        }
+        if override_api_key and override_api_key.strip():
+            updates["api_key_encrypted"] = encrypt_api_key(candidate_key)
+            updates["api_key_masked"] = mask_api_key(candidate_key)
+
+        await self.configs.update_one(
+            {"provider": PROVIDER_NAME},
+            {
+                "$set": updates,
+                "$setOnInsert": {
+                    "provider": PROVIDER_NAME,
+                    "is_enabled": True,
+                    "allow_all_users": True,
+                    "allowed_user_emails": [],
+                    "created_at": now,
+                },
+            },
+            upsert=True,
+        )
+        await log_activity(
+            self.db,
+            action="ADMIN_LEADFINDER_KEY_VALIDATED",
+            module="admin",
+            status="success" if conn_status == "connected" else "error",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=f"Validated LeadFinderAgent API key: {conn_status}.",
+        )
+        return await self.get_admin_config()
+
+    async def trigger_admin_sync(
+        self,
+        admin: UserResponse,
+    ) -> AdminLeadFinderSyncResponse:
+        doc = await self._get_config_doc()
+        if doc is None or not doc.get("api_key_encrypted"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LeadFinderAgent API key is not configured.",
+            )
+        if not doc.get("is_enabled", False):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LeadFinderAgent integration is disabled. Enable it before syncing.",
+            )
+
+        try:
+            api_key = decrypt_api_key(doc["api_key_encrypted"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        started = time.perf_counter()
+        now = datetime.now(timezone.utc)
+        try:
+            leads, invalid_count = await self.fetch_leads_from_upstream(api_key)
+            geocoded_now = await self._resolve_missing_coordinates_with_cache(leads)
+            imported, updated, skipped = await self._upsert_cache(leads, now)
+            duration_ms = int((time.perf_counter() - started) * 1000)
+
+            summary = LeadFinderSyncSummary(
+                total_fetched=len(leads) + invalid_count,
+                imported_count=imported,
+                updated_count=updated,
+                skipped_count=skipped,
+                geocoded_count=geocoded_now,
+                invalid_count=invalid_count,
+                duration_ms=duration_ms,
+            )
+            await self.configs.update_one(
+                {"provider": PROVIDER_NAME},
+                {
+                    "$set": {
+                        "connection_status": "connected",
+                        "last_error": "",
+                        "last_validated_at": now,
+                        "last_synced_at": now,
+                        "last_sync_summary": summary.model_dump(),
+                        "updated_at": now,
+                    }
+                },
+            )
+            await self._write_sync_log(
+                trigger_type="admin_sync",
+                user=admin,
+                sync_status="success",
+                connection_status="connected",
+                summary=summary,
+            )
+            await log_activity(
+                self.db,
+                action="ADMIN_LEADFINDER_SYNC",
+                module="admin",
+                status="success",
+                user_id=admin.id,
+                user_email=str(admin.email),
+                user_name=admin.full_name,
+                detail=(
+                    f"Synced {len(leads)} LeadFinderAgent leads "
+                    f"(new={imported}, updated={updated}, skipped={skipped})."
+                ),
+            )
+            config = await self.get_admin_config()
+            return AdminLeadFinderSyncResponse(
+                success=True,
+                message=f"Synchronized {len(leads)} leads from LeadFinderAgent.",
+                connection_status="connected",
+                summary=summary,
+                synced_at=now,
+                config=config,
+            )
+        except LeadFinderClientError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            empty_summary = LeadFinderSyncSummary(duration_ms=duration_ms)
+            await self.configs.update_one(
+                {"provider": PROVIDER_NAME},
+                {
+                    "$set": {
+                        "connection_status": exc.connection_status,
+                        "last_error": exc.message,
+                        "updated_at": now,
+                    }
+                },
+            )
+            await self._write_sync_log(
+                trigger_type="admin_sync",
+                user=admin,
+                sync_status="error",
+                connection_status=exc.connection_status,
+                summary=empty_summary,
+                error_message=exc.message,
+            )
+            await log_activity(
+                self.db,
+                action="ADMIN_LEADFINDER_SYNC",
+                module="admin",
+                status="error",
+                user_id=admin.id,
+                user_email=str(admin.email),
+                user_name=admin.full_name,
+                detail=f"LeadFinderAgent sync failed: {exc.message}",
+            )
+            raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
+
+    def _is_user_authorized(
+        self, config_doc: Optional[Dict[str, Any]], user: UserResponse
+    ) -> Tuple[bool, str]:
+        if config_doc is None or not config_doc.get("api_key_encrypted"):
+            return False, "LeadFinderAgent integration has not been configured by Admin yet."
+        if not config_doc.get("is_enabled", False):
+            return False, "LeadFinderAgent integration is currently disabled by Admin."
+        if config_doc.get("allow_all_users", True):
+            return True, ""
+        allowed = {
+            str(e).strip().lower()
+            for e in (config_doc.get("allowed_user_emails") or [])
+            if str(e).strip()
+        }
+        if str(user.email).strip().lower() in allowed:
+            return True, ""
+        return False, "Your account is not authorized to access LeadFinderAgent leads."
+
+    async def get_user_status(
+        self, user: UserResponse
+    ) -> UserLeadFinderStatusResponse:
+        doc = await self._get_config_doc()
+        user_leads_count = await self.contacts.count_documents(
+            {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
+        )
+        if doc is None or not doc.get("api_key_encrypted"):
+            return UserLeadFinderStatusResponse(
+                is_enabled=False,
+                is_configured=False,
+                is_authorized=False,
+                connection_status="not_configured",
+                user_leads_count=user_leads_count,
+                message="LeadFinderAgent integration is not configured yet.",
+            )
+
+        is_enabled = bool(doc.get("is_enabled", False))
+        authorized, msg = self._is_user_authorized(doc, user)
+        conn_status = str(doc.get("connection_status") or "not_configured")
+        if not is_enabled:
+            conn_status = "disabled"
+        return UserLeadFinderStatusResponse(
+            is_enabled=is_enabled,
+            is_configured=True,
+            is_authorized=authorized,
+            connection_status=conn_status,  # type: ignore[arg-type]
+            last_synced_at=doc.get("last_synced_at"),
+            user_leads_count=user_leads_count,
+            message=msg,
+        )
+
+    async def sync_for_user(
+        self, user: UserResponse
+    ) -> UserLeadFinderSyncResponse:
+        doc = await self._get_config_doc()
+        authorized, reason = self._is_user_authorized(doc, user)
+        if not authorized:
+            status_code = (
+                status.HTTP_403_FORBIDDEN
+                if doc is not None and doc.get("is_enabled", False)
+                else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=status_code, detail=reason)
+
+        assert doc is not None
+        try:
+            api_key = decrypt_api_key(doc["api_key_encrypted"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="LeadFinderAgent credentials need attention from an Administrator.",
+            ) from exc
+
+        started = time.perf_counter()
+        now = datetime.now(timezone.utc)
+        try:
+            leads, invalid_count = await self.fetch_leads_from_upstream(api_key)
+            geocoded_now = await self._resolve_missing_coordinates_with_cache(leads)
+            await self._upsert_cache(leads, now)
+            imported, updated, skipped = await self._sync_leads_to_user_contacts(
+                user_id=user.id,
+                leads=leads,
+                synced_at=now,
+            )
+            duration_ms = int((time.perf_counter() - started) * 1000)
+
+            summary = LeadFinderSyncSummary(
+                total_fetched=len(leads) + invalid_count,
+                imported_count=imported,
+                updated_count=updated,
+                skipped_count=skipped,
+                geocoded_count=geocoded_now,
+                invalid_count=invalid_count,
+                duration_ms=duration_ms,
+            )
+            await self.configs.update_one(
+                {"provider": PROVIDER_NAME},
+                {
+                    "$set": {
+                        "connection_status": "connected",
+                        "last_error": "",
+                        "last_validated_at": now,
+                        "last_synced_at": now,
+                        "last_sync_summary": summary.model_dump(),
+                        "updated_at": now,
+                    }
+                },
+            )
+            await self._write_sync_log(
+                trigger_type="user_sync",
+                user=user,
+                sync_status="success",
+                connection_status="connected",
+                summary=summary,
+            )
+            await log_activity(
+                self.db,
+                action="USER_LEADFINDER_SYNC",
+                module="leads",
+                status="success",
+                user_id=user.id,
+                user_email=str(user.email),
+                user_name=user.full_name,
+                detail=(
+                    f"User synced {len(leads)} LeadFinderAgent leads "
+                    f"(imported={imported}, updated={updated}, skipped={skipped})."
+                ),
+            )
+
+            cursor = (
+                self.contacts.find(
+                    {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
+                )
+                .sort("updated_at", DESCENDING)
+                .limit(200)
+            )
+            synced_items: List[ScannedContactResponse] = []
+            async for cdoc in cursor:
+                synced_items.append(
+                    ScannedContactResponse(**serialize_contact_document(cdoc))
+                )
+            total_user_leads = await self.contacts.count_documents(
+                {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
+            )
+            return UserLeadFinderSyncResponse(
+                success=True,
+                message=(
+                    f"Synced {len(leads)} leads: {imported} imported, "
+                    f"{updated} updated, {skipped} already up to date."
+                ),
+                total_fetched=len(leads) + invalid_count,
+                imported_count=imported,
+                updated_count=updated,
+                skipped_count=skipped,
+                geocoded_count=geocoded_now,
+                invalid_count=invalid_count,
+                total_user_leads=total_user_leads,
+                synced_at=now,
+                items=synced_items,
+            )
+        except LeadFinderClientError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            await self.configs.update_one(
+                {"provider": PROVIDER_NAME},
+                {
+                    "$set": {
+                        "connection_status": exc.connection_status,
+                        "last_error": exc.message,
+                        "updated_at": now,
+                    }
+                },
+            )
+            await self._write_sync_log(
+                trigger_type="user_sync",
+                user=user,
+                sync_status="error",
+                connection_status=exc.connection_status,
+                summary=LeadFinderSyncSummary(duration_ms=duration_ms),
+                error_message=exc.message,
+            )
+            await log_activity(
+                self.db,
+                action="USER_LEADFINDER_SYNC",
+                module="leads",
+                status="error",
+                user_id=user.id,
+                user_email=str(user.email),
+                user_name=user.full_name,
+                detail=f"LeadFinderAgent sync failed: {exc.message}",
+            )
+            raise HTTPException(status_code=exc.http_status, detail=exc.message) from exc
+
+    async def get_dashboard_leads_feed(
+        self, user: UserResponse
+    ) -> DashboardLeadsFeedResponse:
+        config = await self._get_config_doc()
+        authorized, _ = self._is_user_authorized(config, user)
+        cursor = (
+            self.contacts.find(
+                {"user_id": user.id, "lead_source": LEAD_SOURCE_LEADFINDER}
+            )
+            .sort("updated_at", DESCENDING)
+            .limit(8)
+        )
+        items: List[DashboardLeadFeedItem] = []
+        async for doc in cursor:
+            role_or_biz = str(
+                doc.get("lead_category")
+                or doc.get("designation")
+                or doc.get("company")
+                or "Lead"
+            )
+            items.append(
+                DashboardLeadFeedItem(
+                    id=str(doc["_id"]),
+                    name=str(doc.get("full_name") or ""),
+                    business_or_role=role_or_biz,
+                    area=str(doc.get("area") or ""),
+                    match_reason="LeadFinderAgent",
+                    is_connected=True,
+                    lead_source=LEAD_SOURCE_LEADFINDER,
+                )
+            )
+        return DashboardLeadsFeedResponse(
+            items=items,
+            integration_enabled=bool(config and config.get("is_enabled")),
+            is_authorized=authorized,
+            last_synced_at=config.get("last_synced_at") if config else None,
+        )

@@ -72,6 +72,10 @@ class SavedScannedContact {
     this.locationPrecision = '',
     this.locationSource = '',
     this.isScannedCard = true,
+    this.leadSource = '',
+    this.externalLeadId = '',
+    this.leadCategory = '',
+    this.syncedAt,
     this.shareToken = '',
     this.shareUrl = '',
     required this.createdAt,
@@ -96,9 +100,36 @@ class SavedScannedContact {
   final String locationPrecision;
   final String locationSource;
   final bool isScannedCard;
+  final String leadSource;
+  final String externalLeadId;
+  final String leadCategory;
+  final DateTime? syncedAt;
   final String shareToken;
   final String shareUrl;
   final DateTime createdAt;
+
+  String get effectiveLeadSource {
+    if (leadSource.isNotEmpty) return leadSource;
+    return isScannedCard ? 'scanned_card' : 'manual';
+  }
+
+  bool get isLeadFinder => effectiveLeadSource == 'leadfinder_agent';
+
+  String get sourceDisplayLabel {
+    switch (effectiveLeadSource) {
+      case 'leadfinder_agent':
+        return 'LeadFinderAgent';
+      case 'scanned_card':
+        return 'Scanned';
+      case 'csv_import':
+        return 'Imported';
+      case 'shared_qr':
+        return 'QR Lead';
+      case 'manual':
+      default:
+        return 'Manual';
+    }
+  }
 
   String get effectiveShareUrl {
     if (shareUrl.isNotEmpty) return shareUrl;
@@ -117,6 +148,7 @@ class SavedScannedContact {
 
     final rawLat = json['latitude'];
     final rawLng = json['longitude'];
+    final rawSyncedAt = json['synced_at'];
 
     return SavedScannedContact(
       id: (json['id'] ?? '').toString(),
@@ -137,6 +169,11 @@ class SavedScannedContact {
       locationPrecision: (json['location_precision'] ?? '').toString(),
       locationSource: (json['location_source'] ?? '').toString(),
       isScannedCard: json['is_scanned_card'] as bool? ?? true,
+      leadSource: (json['lead_source'] ?? '').toString(),
+      externalLeadId: (json['external_lead_id'] ?? '').toString(),
+      leadCategory: (json['lead_category'] ?? '').toString(),
+      syncedAt:
+          rawSyncedAt is String ? DateTime.tryParse(rawSyncedAt) : null,
       shareToken: (json['share_token'] ?? '').toString(),
       shareUrl: (json['share_url'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ??

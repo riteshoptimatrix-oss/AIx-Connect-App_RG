@@ -18,6 +18,7 @@ class ContactsProvider extends ChangeNotifier {
   bool _sessionExpired = false;
   String? _errorMessage;
   String _searchQuery = '';
+  String _leadSourceFilter = 'all';
 
   List<SavedScannedContact> get contacts => _contacts;
   bool get isLoading => _isLoading;
@@ -28,13 +29,21 @@ class ContactsProvider extends ChangeNotifier {
   bool get sessionExpired => _sessionExpired;
   String? get errorMessage => _errorMessage;
   String get searchQuery => _searchQuery;
+  String get leadSourceFilter => _leadSourceFilter;
 
-  Future<void> loadContacts({bool force = false, String? query}) async {
+  Future<void> loadContacts({
+    bool force = false,
+    String? query,
+    String? leadSource,
+  }) async {
     if (_isLoading) return;
-    if (_hasLoaded && !force && query == null) return;
+    if (_hasLoaded && !force && query == null && leadSource == null) return;
 
     if (query != null) {
       _searchQuery = query.trim();
+    }
+    if (leadSource != null) {
+      _leadSourceFilter = leadSource.trim().isEmpty ? 'all' : leadSource.trim();
     }
 
     _isLoading = true;
@@ -43,7 +52,10 @@ class ContactsProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _contacts = await repository.fetchContacts(query: _searchQuery);
+      _contacts = await repository.fetchContacts(
+        query: _searchQuery,
+        leadSource: _leadSourceFilter,
+      );
       _hasLoaded = true;
     } on ApiException catch (e) {
       if (e.isUnauthorized) {

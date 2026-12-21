@@ -946,10 +946,17 @@ class AdminService:
             "business_categories",
             "network_discoveries",
             "activity_logs",
+            "integration_configs",
+            "leadfinder_leads_cache",
+            "leadfinder_sync_logs",
         ]
         counts: Dict[str, int] = {}
         for name in col_names:
             counts[name] = await self.db[name].count_documents({})
+        lf_doc = await self.db["integration_configs"].find_one(
+            {"provider": "leadfinder_agent"},
+            {"is_enabled": 1, "api_key_encrypted": 1, "connection_status": 1},
+        )
         return AdminSystemHealthResponse(
             database_status="connected",
             environment=settings.ENVIRONMENT,
@@ -957,6 +964,9 @@ class AdminService:
             collection_counts=counts,
             services={
                 "gemini_configured": bool((settings.GEMINI_API_KEY or "").strip()),
+                "leadfinder_configured": bool(
+                    lf_doc and lf_doc.get("api_key_encrypted") and lf_doc.get("is_enabled")
+                ),
                 "nominatim_enabled": True,
                 "arcgis_geocoder_enabled": bool(settings.ARCGIS_GEOCODER_ENABLED),
                 "photon_geocoder_enabled": bool(settings.PHOTON_GEOCODER_ENABLED),

@@ -1,0 +1,114 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../../../core/theme/app_colors.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../contacts/presentation/providers/contacts_provider.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../map/presentation/providers/map_provider.dart';
+import '../providers/leadfinder_provider.dart';
+
+LeadFinderProvider? watchLeadFinderProviderSafely(BuildContext context) {
+  try {
+    return context.watch<LeadFinderProvider>();
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
+LeadFinderProvider? readLeadFinderProviderSafely(BuildContext context) {
+  try {
+    return context.read<LeadFinderProvider>();
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
+/// Triggers LeadFinderAgent synchronization, refreshes Dashboard, Contacts,
+/// and Map providers, displays feedback, and optionally switches to the Map tab.
+Future<bool> triggerLeadFinderLeadsSync(
+  BuildContext context, {
+  VoidCallback? onOpenMap,
+  VoidCallback? onOpenContacts,
+}) async {
+  final lfProvider = readLeadFinderProviderSafely(context);
+  if (lfProvider == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('LeadFinderAgent integration is unavailable.'),
+        backgroundColor: AppColors.error,
+      ),
+    );
+    return false;
+  }
+
+  if (lfProvider.isSyncing) return false;
+
+  final result = await lfProvider.syncLeads();
+  if (!context.mounted) return false;
+
+  if (lfProvider.sessionExpired) {
+    await context.read<AuthProvider>().logout();
+    if (!context.mounted) return false;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+    return false;
+  }
+
+  if (result == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          lfProvider.errorMessage ?? 'Could not synchronize LeadFinderAgent leads.',
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+    return false;
+  }
+
+  final futures = <Future<void>>[];
+  try {
+    futures.add(context.read<ContactsProvider>().loadContacts(force: true));
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    futures.add(context.read<MapProvider>().loadMapContacts(force: true));
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    futures.add(context.read<DashboardProvider>().loadDashboard(force: true));
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  await Future.wait(futures);
+
+  if (!context.mounted) return true;
+
+  onOpenMap?.call();
+
+  final summaryText = result.totalFetched == 0
+      ? 'No leads found in LeadFinderAgent account.'
+      : 'Synced ${result.totalFetched} LeadFinderAgent lead${result.totalFetched == 1 ? '' : 's'} '
+          '(${result.importedCount} new, ${result.updatedCount} updated).';
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(summaryText),
+      backgroundColor: AppColors.success,
+      action: onOpenContacts != null
+          ? SnackBarAction(
+              label: 'Contacts',
+              textColor: Colors.white,
+              onPressed: onOpenContacts,
+            )
+          : null,
+    ),
+  );
+  return true;
+}

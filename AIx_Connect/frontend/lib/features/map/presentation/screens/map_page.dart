@@ -56,6 +56,7 @@ class _MapPageState extends State<MapPage> {
   bool _lastAppliedActive = false;
   bool _mapReady = false;
   bool _isAskNetworkExpanded = true;
+  double _currentZoom = 11.8;
 
   @override
   void initState() {
@@ -545,6 +546,91 @@ class _MapPageState extends State<MapPage> {
     LatLng? userPos,
     MapContact? selected,
   ) {
+    final markers = <Marker>[];
+    final effectiveZoom = _mapReady ? _mapController.camera.zoom : _currentZoom;
+    final shouldCluster = pins.length > 15 && effectiveZoom < 15.2;
+
+    if (shouldCluster) {
+      final thresholdDeg = (180.0 / math.pow(2, effectiveZoom)) * 0.55;
+      final clusters = <List<MapContact>>[];
+      for (final c in pins) {
+        List<MapContact>? target;
+        for (final cluster in clusters) {
+          final anchor = cluster.first;
+          if ((anchor.latitude! - c.latitude!).abs() <= thresholdDeg &&
+              (anchor.longitude! - c.longitude!).abs() <= thresholdDeg) {
+            target = cluster;
+            break;
+          }
+        }
+        if (target != null) {
+          target.add(c);
+        } else {
+          clusters.add(<MapContact>[c]);
+        }
+      }
+
+      for (final group in clusters) {
+        if (group.length == 1) {
+          final contact = group.first;
+          final isSelected = selected?.id == contact.id;
+          final inRadius = userPos == null || provider.isWithinRadius(contact);
+          markers.add(
+            Marker(
+              point: contact.latLng!,
+              width: isSelected ? 48 : 42,
+              height: isSelected ? 48 : 42,
+              child: GestureDetector(
+                onTap: () {
+                  provider.selectContact(contact);
+                  _mapController.move(
+                    contact.latLng!,
+                    _mapController.camera.zoom < 13
+                        ? 13.5
+                        : _mapController.camera.zoom,
+                  );
+                },
+                child: _ContactPinMarker(
+                  contact: contact,
+                  isSelected: isSelected,
+                  isWithinRadius: inRadius,
+                ),
+              ),
+            ),
+          );
+          continue;
+        }
+
+        double sumLat = 0;
+        double sumLng = 0;
+        for (final c in group) {
+          sumLat += c.latitude!;
+          sumLng += c.longitude!;
+        }
+        final center = LatLng(sumLat / group.length, sumLng / group.length);
+        final hasLeadFinder = group.any((c) => c.isLeadFinder);
+        final hasSelected =
+            selected != null && group.any((c) => c.id == selected.id);
+
+        markers.add(
+          Marker(
+            point: center,
+            width: 48,
+            height: 48,
+            child: GestureDetector(
+              onTap: () => _handleContactClusterTap(provider, group),
+              child: _ContactClusterMarker(
+                count: group.length,
+                hasLeadFinder: hasLeadFinder,
+                isHighlighted: hasSelected,
+              ),
+            ),
+          ),
+        );
+      }
+      return markers;
+    }
+
     final coordGroups = <String, List<MapContact>>{};
     for (final c in pins) {
       final key =
@@ -552,7 +638,6 @@ class _MapPageState extends State<MapPage> {
       coordGroups.putIfAbsent(key, () => <MapContact>[]).add(c);
     }
 
-    final markers = <Marker>[];
     for (final group in coordGroups.values) {
       for (int i = 0; i < group.length; i++) {
         final contact = group[i];
@@ -595,6 +680,130 @@ class _MapPageState extends State<MapPage> {
       }
     }
     return markers;
+  }
+
+  void _handleContactClusterTap(
+    MapProvider provider,
+    List<MapContact> group,
+  ) {
+    final lats = group.map((c) => c.latitude!).toList();
+    final lngs = group.map((c) => c.longitude!).toList();
+    final spanLat = lats.reduce(math.max) - lats.reduce(math.min);
+    final spanLng = lngs.reduce(math.max) - lngs.reduce(math.min);
+    final almostSameSpot = spanLat < 0.0025 && spanLng < 0.0025;
+    final effectiveZoom = _mapReady ? _mapController.camera.zoom : _currentZoom;
+
+    if (almostSameSpot || (effectiveZoom >= 13.2 && group.length <= 15)) {
+      _showContactClusterSheet(provider, group);
+      return;
+    }
+
+    try {
+      _mapController.fitCamera(
+        CameraFit.coordinates(
+          coordinates: group.map((c) => c.latLng!).toList(),
+          padding: const EdgeInsets.all(64),
+          maxZoom: 15.5,
+        ),
+      );
+    } catch (_) {
+      _showContactClusterSheet(provider, group);
+    }
+  }
+
+  void _showContactClusterSheet(
+    MapProvider provider,
+    List<MapContact> group,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                '${group.length} Leads / Contacts in this area',
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: group.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final c = group[i];
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: AppColors.borderLight),
+                      ),
+                      leading: CircleAvatar(
+                        backgroundColor:
+                            AppColors.indigoPrimary.withValues(alpha: 0.12),
+                        child: Text(
+                          c.fullName.isNotEmpty
+                              ? c.fullName[0].toUpperCase()
+                              : 'L',
+                          style: const TextStyle(
+                            color: AppColors.indigoPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        c.fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        [
+                          c.sourceDisplayLabel,
+                          if (c.company.isNotEmpty) c.company,
+                          if (c.primaryPhone.isNotEmpty) c.primaryPhone,
+                        ].join(' • '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        provider.selectContact(c);
+                        if (c.hasCoordinates) {
+                          _mapController.move(c.latLng!, 15.0);
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   List<EventModel> _watchMapEventsSafely(BuildContext context) {
@@ -801,6 +1010,13 @@ class _MapPageState extends State<MapPage> {
               _mapReady = true;
               if (mounted) {
                 _syncCameraAfterLoad(context.read<MapProvider>());
+              }
+            },
+            onPositionChanged: (camera, _) {
+              if (pins.length > 15 &&
+                  (camera.zoom - _currentZoom).abs() >= 0.25 &&
+                  mounted) {
+                setState(() => _currentZoom = camera.zoom);
               }
             },
             onTap: (_, _) => provider.selectContact(null),
@@ -1639,6 +1855,12 @@ class _SelectedContactMapCard extends StatelessWidget {
                     label: 'Connected',
                     color: AppColors.success,
                   )
+                else if (contact.isLeadFinder)
+                  const _TagPill(
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'LeadFinderAgent',
+                    color: AppColors.indigoPrimary,
+                  )
                 else if (contact.isDiscovered)
                   const _TagPill(
                     icon: Icons.travel_explore_rounded,
@@ -1686,6 +1908,33 @@ class _SelectedContactMapCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (contact.primaryPhone.isNotEmpty ||
+                contact.email.isNotEmpty ||
+                contact.address.isNotEmpty ||
+                contact.website.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              if (contact.primaryPhone.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.phone_outlined,
+                  text: contact.primaryPhone,
+                ),
+              if (contact.email.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.mail_outline_rounded,
+                  text: contact.email,
+                ),
+              if (contact.address.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.location_on_outlined,
+                  text: contact.address,
+                ),
+              if (contact.website.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.language_rounded,
+                  text: contact.website,
+                  isLink: true,
+                ),
+            ],
             if (contact.mapUrl.isNotEmpty) ...[
               const SizedBox(height: 8),
               Row(
@@ -1905,6 +2154,12 @@ class _MapListContactTile extends StatelessWidget {
                     label: 'Connected',
                     color: AppColors.success,
                   )
+                else if (contact.isLeadFinder)
+                  const _TagPill(
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'LeadFinderAgent',
+                    color: AppColors.indigoPrimary,
+                  )
                 else if (contact.isDiscovered)
                   const _TagPill(
                     icon: Icons.travel_explore_rounded,
@@ -1952,6 +2207,27 @@ class _MapListContactTile extends StatelessWidget {
                   ),
               ],
             ),
+            if (contact.primaryPhone.isNotEmpty ||
+                contact.email.isNotEmpty ||
+                contact.website.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              if (contact.primaryPhone.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.phone_outlined,
+                  text: contact.primaryPhone,
+                ),
+              if (contact.email.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.mail_outline_rounded,
+                  text: contact.email,
+                ),
+              if (contact.website.isNotEmpty)
+                _CompactMetaRow(
+                  icon: Icons.language_rounded,
+                  text: contact.website,
+                  isLink: true,
+                ),
+            ],
             if (contact.address.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(
@@ -2162,4 +2438,100 @@ class _PinPointerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PinPointerPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _ContactClusterMarker extends StatelessWidget {
+  const _ContactClusterMarker({
+    required this.count,
+    required this.hasLeadFinder,
+    required this.isHighlighted,
+  });
+
+  final int count;
+  final bool hasLeadFinder;
+  final bool isHighlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = isHighlighted
+        ? AppColors.magentaRose
+        : hasLeadFinder
+            ? AppColors.indigoPrimary
+            : AppColors.ceruleanAccent;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bgColor,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 3),
+        boxShadow: [
+          BoxShadow(
+            color: bgColor.withValues(alpha: 0.35),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: 13.5,
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactMetaRow extends StatelessWidget {
+  const _CompactMetaRow({
+    required this.icon,
+    required this.text,
+    this.isLink = false,
+  });
+
+  final IconData icon;
+  final String text;
+  final bool isLink;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: AppColors.textSecondary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: GestureDetector(
+              onTap: isLink
+                  ? () {
+                      final uri = Uri.tryParse(
+                        text.startsWith('http') ? text : 'https://$text',
+                      );
+                      if (uri != null) {
+                        launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    }
+                  : null,
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isLink
+                      ? AppColors.ceruleanAccent
+                      : AppColors.textSecondary,
+                  decoration: isLink ? TextDecoration.underline : null,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

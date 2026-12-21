@@ -228,4 +228,66 @@ class AdminRepository {
       requiresAuth: true,
     );
   }
+
+  Future<AdminLeadFinderConfigData> fetchLeadFinderConfig() async {
+    final json = await apiClient.get(
+      '/admin/integrations/leadfinder',
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<AdminLeadFinderConfigData> updateLeadFinderConfig({
+    String? apiKey,
+    required bool isEnabled,
+    bool allowAllUsers = true,
+    List<String> allowedUserEmails = const [],
+    bool validateConnection = true,
+  }) async {
+    final body = <String, dynamic>{
+      'is_enabled': isEnabled,
+      'allow_all_users': allowAllUsers,
+      'allowed_user_emails': allowedUserEmails,
+      'validate_connection': validateConnection,
+    };
+    if (apiKey != null && apiKey.trim().isNotEmpty) {
+      body['api_key'] = apiKey.trim();
+    }
+    final json = await apiClient.put(
+      '/admin/integrations/leadfinder',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<AdminLeadFinderConfigData> validateLeadFinderKey({
+    String? apiKey,
+  }) async {
+    final body = <String, dynamic>{};
+    if (apiKey != null && apiKey.trim().isNotEmpty) {
+      body['api_key'] = apiKey.trim();
+    }
+    final json = await apiClient.post(
+      '/admin/integrations/leadfinder/validate',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<({String message, AdminLeadFinderConfigData config})>
+      triggerLeadFinderSync() async {
+    final json = await apiClient.post(
+      '/admin/integrations/leadfinder/sync',
+      requiresAuth: true,
+    );
+    final rawCfg = json['config'];
+    return (
+      message: (json['message'] ?? 'Sync completed.').toString(),
+      config: rawCfg is Map<String, dynamic>
+          ? AdminLeadFinderConfigData.fromJson(rawCfg)
+          : await fetchLeadFinderConfig(),
+    );
+  }
 }

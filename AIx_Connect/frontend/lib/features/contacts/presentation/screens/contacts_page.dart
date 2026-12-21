@@ -7,6 +7,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../map/presentation/providers/map_provider.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../../scan_card/data/models/scan_card_models.dart';
@@ -15,9 +16,14 @@ import 'add_contact_page.dart';
 import 'import_export_contacts_page.dart';
 
 class ContactsPage extends StatefulWidget {
-  const ContactsPage({super.key, this.onScanCardTap});
+  const ContactsPage({
+    super.key,
+    this.onScanCardTap,
+    this.onOpenMapTab,
+  });
 
   final VoidCallback? onScanCardTap;
+  final VoidCallback? onOpenMapTab;
 
   @override
   State<ContactsPage> createState() => _ContactsPageState();
@@ -141,6 +147,8 @@ class _ContactsPageState extends State<ContactsPage> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<ContactsProvider>();
+    final lfProvider = watchLeadFinderProviderSafely(context);
+    final isSyncingLeads = lfProvider?.isSyncing ?? false;
 
     if (provider.sessionExpired) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -284,6 +292,54 @@ class _ContactsPageState extends State<ContactsPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final src in const [
+                        ('all', 'All'),
+                        ('leadfinder_agent', 'LeadFinderAgent'),
+                        ('scanned_card', 'Scanned'),
+                        ('manual', 'Manual'),
+                        ('csv_import', 'Imported'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(src.$2),
+                            selected: provider.leadSourceFilter == src.$1,
+                            onSelected: (_) => provider.loadContacts(
+                              force: true,
+                              leadSource: src.$1,
+                            ),
+                          ),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: isSyncingLeads
+                            ? null
+                            : () => triggerLeadFinderLeadsSync(
+                                  context,
+                                  onOpenMap: widget.onOpenMapTab,
+                                ),
+                        icon: isSyncingLeads
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.travel_explore_rounded, size: 16),
+                        label: Text(
+                          isSyncingLeads
+                              ? 'Syncing...'
+                              : "LeadFinderAgent's Leads",
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 16),
                 if (provider.errorMessage != null) ...[
                   Container(
@@ -409,7 +465,7 @@ class _ContactsPageState extends State<ContactsPage> {
                       crossAxisCount: 2,
                       crossAxisSpacing: 14,
                       mainAxisSpacing: 14,
-                      mainAxisExtent: 175,
+                      mainAxisExtent: 192,
                     ),
                     itemBuilder: (_, index) {
                       final contact = provider.contacts[index];
@@ -491,10 +547,26 @@ class _ContactCard extends StatelessWidget {
   final VoidCallback? onShowQr;
   final VoidCallback? onCopyPhone;
 
+  Color _sourceBadgeColor() {
+    switch (contact.effectiveLeadSource) {
+      case 'leadfinder_agent':
+        return AppColors.indigoPrimary;
+      case 'scanned_card':
+        return AppColors.magentaRose;
+      case 'csv_import':
+        return AppColors.success;
+      case 'shared_qr':
+        return AppColors.amberGold;
+      default:
+        return AppColors.ceruleanAccent;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final primaryPhone =
         contact.phoneNumbers.isNotEmpty ? contact.phoneNumbers.first : '';
+    final badgeColor = _sourceBadgeColor();
 
     return Material(
       color: AppColors.surfaceWhite,
@@ -558,27 +630,36 @@ class _ContactCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: (contact.isScannedCard
-                              ? AppColors.magentaRose
-                              : AppColors.ceruleanAccent)
-                          .withValues(alpha: 0.10),
+                      color: badgeColor.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(
-                      contact.isScannedCard ? 'Scanned' : 'Manual',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: contact.isScannedCard
-                            ? AppColors.magentaRose
-                            : AppColors.ceruleanAccent,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (contact.isLeadFinder) ...[
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 11,
+                            color: badgeColor,
+                          ),
+                          const SizedBox(width: 3),
+                        ],
+                        Text(
+                          contact.sourceDisplayLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: badgeColor,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -650,6 +731,30 @@ class _ContactCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                )
+              else if (contact.address.isNotEmpty || contact.area.isNotEmpty)
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 16,
+                      color: AppColors.success,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        contact.address.isNotEmpty
+                            ? contact.address
+                            : contact.area,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -707,30 +812,38 @@ class _ContactDetailsPage extends StatelessWidget {
                 shareUrl: contact.effectiveShareUrl,
               ),
             ),
-          if (contact.isScannedCard)
-            Padding(
-              padding: const EdgeInsets.only(right: 14),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.magentaRose.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Text(
-                    'Scanned',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.magentaRose,
-                    ),
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: (contact.isLeadFinder
+                          ? AppColors.indigoPrimary
+                          : contact.isScannedCard
+                              ? AppColors.magentaRose
+                              : AppColors.ceruleanAccent)
+                      .withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  contact.sourceDisplayLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: contact.isLeadFinder
+                        ? AppColors.indigoPrimary
+                        : contact.isScannedCard
+                            ? AppColors.magentaRose
+                            : AppColors.ceruleanAccent,
                   ),
                 ),
               ),
             ),
+          ),
         ],
       ),
       body: BrandBackground(
@@ -805,6 +918,16 @@ class _ContactDetailsPage extends StatelessWidget {
                     ),
                     child: Column(
                       children: [
+                        _DetailInfoTile(
+                          icon: contact.isLeadFinder
+                              ? Icons.auto_awesome_rounded
+                              : Icons.label_outline_rounded,
+                          iconColor: AppColors.indigoPrimary,
+                          label: 'Lead Source',
+                          value: contact.leadCategory.isNotEmpty
+                              ? '${contact.sourceDisplayLabel} • ${contact.leadCategory}'
+                              : contact.sourceDisplayLabel,
+                        ),
                         ...contact.phoneNumbers.map(
                           (phone) => _DetailInfoTile(
                             icon: Icons.phone_outlined,

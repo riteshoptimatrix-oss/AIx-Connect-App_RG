@@ -154,7 +154,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
         isActive: _currentIndex == 1,
       ),
       ScanCardPage(isActive: _currentIndex == 2),
-      ContactsPage(onScanCardTap: () => _navigateToTab(2)),
+      ContactsPage(
+        onScanCardTap: () => _navigateToTab(2),
+        onOpenMapTab: () => _navigateToTab(1),
+      ),
       ConnectionsPage(isActive: _currentIndex == 4),
       const EventHubPage(),
     ];

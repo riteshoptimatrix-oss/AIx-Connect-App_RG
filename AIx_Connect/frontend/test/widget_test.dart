@@ -160,7 +160,10 @@ class _TestContactsRepository extends ContactsRepository {
   final _TestMapRepository? mapRepo;
 
   @override
-  Future<List<SavedScannedContact>> fetchContacts({String? query}) async {
+  Future<List<SavedScannedContact>> fetchContacts({
+    String? query,
+    String? leadSource,
+  }) async {
     return List<SavedScannedContact>.from(items);
   }
 

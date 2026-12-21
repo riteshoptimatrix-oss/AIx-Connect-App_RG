@@ -194,13 +194,15 @@ async def get_map_contacts(
     areas_set: set[str] = set()
     plots_set: set[str] = set()
 
-    docs = await cursor.to_list(length=500)
+    docs = await cursor.to_list(length=2000)
 
     # Auto-geocode up to 10 existing contacts that have address/area but no coordinates yet
     auto_geocoded = 0
     for doc in docs:
         if auto_geocoded >= 10:
             break
+        if doc.get("geocode_attempted"):
+            continue
         has_coords = doc.get("latitude") is not None and doc.get("longitude") is not None
         if has_coords:
             continue
@@ -233,7 +235,7 @@ async def get_map_contacts(
             )
 
         auto_geocoded += 1
-        updates: Dict[str, Any] = {}
+        updates: Dict[str, Any] = {"geocode_attempted": True}
         if extracted_area and not doc.get("area"):
             doc["area"] = extracted_area
             updates["area"] = extracted_area
@@ -250,9 +252,9 @@ async def get_map_contacts(
             updates["longitude"] = lng_val
             updates["location_precision"] = prec_val
             updates["location_source"] = src_val
-        if updates:
-            updates["updated_at"] = datetime.now(timezone.utc)
-            await db["contacts"].update_one({"_id": doc["_id"]}, {"$set": updates})
+        doc["geocode_attempted"] = True
+        updates["updated_at"] = datetime.now(timezone.utc)
+        await db["contacts"].update_one({"_id": doc["_id"]}, {"$set": updates})
 
     discovered_ids: set[str] = set()
     async for ddoc in db["network_discoveries"].find({"user_id": current_user.id}):
@@ -440,6 +442,8 @@ async def get_map_contacts(
                     item.full_name,
                     item.company,
                     item.designation,
+                    item.lead_category,
+                    item.lead_source,
                     item.address,
                     item.area,
                     item.plot_no,

@@ -119,6 +119,8 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
                 const SizedBox(height: 16),
                 QuickActionsSection(
                   onScanCardTap: () => widget.onNavigateToTab(2),
+                  onOpenMapTab: () => widget.onNavigateToTab(1),
+                  onOpenContactsTab: () => widget.onNavigateToTab(3),
                 ),
                 const SizedBox(height: 16),
                 LayoutBuilder(
@@ -128,7 +130,10 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const LeadFinderSection(),
+                          LeadFinderSection(
+                            onOpenMap: () => widget.onNavigateToTab(1),
+                            onOpenContacts: () => widget.onNavigateToTab(3),
+                          ),
                           const SizedBox(height: 16),
                           const UpcomingMeetingsSection(),
                           const SizedBox(height: 16),
@@ -148,14 +153,20 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
                     if (width >= 1160) {
                       return Column(
                         children: [
-                          const Row(
+                          Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Expanded(child: LeadFinderSection()),
-                              SizedBox(width: 16),
-                              Expanded(child: UpcomingMeetingsSection()),
-                              SizedBox(width: 16),
-                              Expanded(child: EventsAndAlertsSection()),
+                              Expanded(
+                                child: LeadFinderSection(
+                                  onOpenMap: () => widget.onNavigateToTab(1),
+                                  onOpenContacts: () =>
+                                      widget.onNavigateToTab(3),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              const Expanded(child: UpcomingMeetingsSection()),
+                              const SizedBox(width: 16),
+                              const Expanded(child: EventsAndAlertsSection()),
                             ],
                           ),
                           const SizedBox(height: 16),
@@ -182,12 +193,18 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
 
                     return Column(
                       children: [
-                        const Row(
+                        Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: LeadFinderSection()),
-                            SizedBox(width: 16),
-                            Expanded(child: UpcomingMeetingsSection()),
+                            Expanded(
+                              child: LeadFinderSection(
+                                onOpenMap: () => widget.onNavigateToTab(1),
+                                onOpenContacts: () =>
+                                    widget.onNavigateToTab(3),
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            const Expanded(child: UpcomingMeetingsSection()),
                           ],
                         ),
                         const SizedBox(height: 16),
