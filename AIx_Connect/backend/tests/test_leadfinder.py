@@ -461,14 +461,14 @@ async def test_leadfinder_pagination_dedupe_geocoding_and_map_contacts_sync(
     assert by_name["Ajay Modi Travels PVT LTD"]["website"] == "https://ajaymodi.com/"
     assert "+919825096999" in by_name["Ajay Modi Travels PVT LTD"]["phone_numbers"]
 
-    # Source filter on /api/v1/contacts works
+    # Source filter on /api/v1/contacts includes contacts merged from LeadFinderAgent via lead_sources
     lf_filtered = await client.get(
         "/api/v1/contacts",
         params={"lead_source": "leadfinder_agent"},
         headers=user_allowed["headers"],
     )
     assert lf_filtered.status_code == 200
-    assert len(lf_filtered.json()["items"]) == 3
+    assert len(lf_filtered.json()["items"]) == 4
 
     # Verify Map endpoint includes LeadFinder leads with coordinates & graceful handling for invalid coords
     map_res = await client.get("/api/v1/map/contacts", headers=user_allowed["headers"])

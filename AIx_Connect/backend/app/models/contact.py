@@ -89,6 +89,7 @@ def new_contact_document(
         "raw_back_text": raw_back_text.strip(),
         "is_scanned_card": is_scanned_card,
         "lead_source": resolved_source,
+        "lead_sources": [resolved_source],
         "external_lead_id": (external_lead_id or "").strip(),
         "external_source_user_id": (external_source_user_id or "").strip(),
         "lead_category": (lead_category or "").strip(),

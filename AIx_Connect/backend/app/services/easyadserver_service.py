@@ -750,9 +750,23 @@ class EasyAdServerService:
                     patch["phone_numbers"] = lead["phone_numbers"]
                 if patch:
                     patch["updated_at"] = synced_at
-                    update_ops.append(UpdateOne({"_id": dup_doc["_id"]}, {"$set": patch}))
+                    update_ops.append(
+                        UpdateOne(
+                            {"_id": dup_doc["_id"]},
+                            {
+                                "$set": patch,
+                                "$addToSet": {"lead_sources": LEAD_SOURCE_EASYADSERVER},
+                            },
+                        )
+                    )
                     updated += 1
                 else:
+                    update_ops.append(
+                        UpdateOne(
+                            {"_id": dup_doc["_id"]},
+                            {"$addToSet": {"lead_sources": LEAD_SOURCE_EASYADSERVER}},
+                        )
+                    )
                     skipped += 1
                 continue
 
@@ -839,9 +853,23 @@ class EasyAdServerService:
                     patch["website"] = lead["website"]
                 if patch:
                     patch["updated_at"] = synced_at
-                    update_ops.append(UpdateOne({"_id": dup_doc["_id"]}, {"$set": patch}))
+                    update_ops.append(
+                        UpdateOne(
+                            {"_id": dup_doc["_id"]},
+                            {
+                                "$set": patch,
+                                "$addToSet": {"lead_sources": LEAD_SOURCE_EASYADSERVER},
+                            },
+                        )
+                    )
                     updated += 1
                 else:
+                    update_ops.append(
+                        UpdateOne(
+                            {"_id": dup_doc["_id"]},
+                            {"$addToSet": {"lead_sources": LEAD_SOURCE_EASYADSERVER}},
+                        )
+                    )
                     skipped += 1
                 continue
 

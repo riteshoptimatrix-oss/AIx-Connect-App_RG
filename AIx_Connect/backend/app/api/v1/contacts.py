@@ -98,7 +98,14 @@ async def list_contacts(
                 }
             )
         else:
-            and_clauses.append({"lead_source": src})
+            and_clauses.append(
+                {
+                    "$or": [
+                        {"lead_source": src},
+                        {"lead_sources": src},
+                    ]
+                }
+            )
 
     if and_clauses:
         query_filter["$and"] = and_clauses
