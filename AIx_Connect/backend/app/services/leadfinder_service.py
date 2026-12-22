@@ -318,6 +318,17 @@ def _clean_digits(phone: str) -> str:
     return digits
 
 
+def _canonical_phone_key(phone: str) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits if len(digits) >= 7 else ""
+
+
+def _canonical_name_key(name: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split())
+
+
 def _merge_phone_numbers(raw: Dict[str, Any]) -> List[str]:
     """Merge primary_phone, phone, whatsapp_number, all_phones, phones cleanly."""
     candidates: List[str] = []
@@ -1110,7 +1121,8 @@ class LeadFinderService:
 
         existing_by_ext: Dict[str, Dict[str, Any]] = {}
         existing_by_email: Dict[str, Dict[str, Any]] = {}
-        existing_by_name_phone: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        existing_by_phone: Dict[str, Dict[str, Any]] = {}
+        existing_by_name: Dict[str, Dict[str, Any]] = {}
 
         async for doc in self.contacts.find(
             {"user_id": user_id},
@@ -1124,12 +1136,14 @@ class LeadFinderService:
                 "phone_numbers": 1,
                 "latitude": 1,
                 "longitude": 1,
+                "location_precision": 1,
                 "map_url": 1,
                 "address": 1,
                 "area": 1,
                 "plot_no": 1,
                 "website": 1,
                 "company": 1,
+                "lead_category": 1,
                 "lead_source": 1,
             },
         ):
@@ -1145,11 +1159,13 @@ class LeadFinderService:
             if em:
                 existing_by_email[em] = doc
 
-            name_key = " ".join(str(doc.get("full_name") or "").lower().split())
+            nk = _canonical_name_key(str(doc.get("full_name") or doc.get("company") or ""))
+            if nk:
+                existing_by_name.setdefault(nk, doc)
             for ph in doc.get("phone_numbers") or []:
-                d = _clean_digits(str(ph))
-                if name_key and len(d) >= 7:
-                    existing_by_name_phone[(name_key, d)] = doc
+                pk = _canonical_phone_key(str(ph))
+                if pk:
+                    existing_by_phone.setdefault(pk, doc)
 
         update_ops: List[UpdateOne] = []
         new_docs: List[Dict[str, Any]] = []
@@ -1201,37 +1217,57 @@ class LeadFinderService:
                     skipped += 1
                 continue
 
-            # Secondary duplicate detection against manual/scanned/imported contacts
+            # Secondary duplicate detection against manual/scanned/other-source contacts
             dup_doc = None
             if lead["email"] and lead["email"] in existing_by_email:
                 dup_doc = existing_by_email[lead["email"]]
             if dup_doc is None and lead["phone_numbers"]:
-                name_key = " ".join(lead["full_name"].lower().split())
                 for ph in lead["phone_numbers"]:
-                    d = _clean_digits(ph)
-                    if name_key and len(d) >= 7 and (name_key, d) in existing_by_name_phone:
-                        dup_doc = existing_by_name_phone[(name_key, d)]
+                    pk = _canonical_phone_key(ph)
+                    if pk and pk in existing_by_phone:
+                        dup_doc = existing_by_phone[pk]
                         break
+            if dup_doc is None:
+                nk = _canonical_name_key(lead["full_name"] or lead["company"])
+                if nk and nk in existing_by_name:
+                    dup_doc = existing_by_name[nk]
 
             if dup_doc is not None:
-                # Enrich missing location fields on existing contact without duplicating
+                # Enrich missing/better fields on existing contact without duplicating
                 patch: Dict[str, Any] = {}
-                if (
-                    (dup_doc.get("latitude") is None or dup_doc.get("longitude") is None)
-                    and lead["latitude"] is not None
-                    and lead["longitude"] is not None
+                dup_has_coords = (
+                    dup_doc.get("latitude") is not None
+                    and dup_doc.get("longitude") is not None
+                )
+                if lead["latitude"] is not None and lead["longitude"] is not None and (
+                    not dup_has_coords
+                    or (
+                        lead["location_precision"] == "exact"
+                        and dup_doc.get("location_precision") != "exact"
+                    )
                 ):
                     patch["latitude"] = lead["latitude"]
                     patch["longitude"] = lead["longitude"]
                     patch["map_url"] = lead["map_url"]
                     patch["location_precision"] = lead["location_precision"]
                     patch["location_source"] = lead["location_source"]
-                if not dup_doc.get("address") and lead["address"]:
+                elif not dup_doc.get("map_url") and lead["map_url"]:
+                    patch["map_url"] = lead["map_url"]
+                existing_addr = str(dup_doc.get("address") or "").strip()
+                if lead["address"] and len(lead["address"]) > len(existing_addr):
                     patch["address"] = lead["address"]
                 if not dup_doc.get("area") and lead["area"]:
                     patch["area"] = lead["area"]
+                if not dup_doc.get("plot_no") and lead["plot_no"]:
+                    patch["plot_no"] = lead["plot_no"]
                 if not dup_doc.get("website") and lead["website"]:
                     patch["website"] = lead["website"]
+                if not dup_doc.get("email") and lead["email"]:
+                    patch["email"] = lead["email"]
+                if not dup_doc.get("lead_category") and lead["lead_category"]:
+                    patch["lead_category"] = lead["lead_category"]
+                if not dup_doc.get("phone_numbers") and lead["phone_numbers"]:
+                    patch["phone_numbers"] = lead["phone_numbers"]
                 if patch:
                     patch["updated_at"] = synced_at
                     update_ops.append(UpdateOne({"_id": dup_doc["_id"]}, {"$set": patch}))
@@ -1271,6 +1307,13 @@ class LeadFinderService:
             existing_by_ext[ext_id] = doc
             if lead["email"]:
                 existing_by_email[lead["email"]] = doc
+            nk = _canonical_name_key(lead["full_name"] or lead["company"])
+            if nk:
+                existing_by_name.setdefault(nk, doc)
+            for ph in lead["phone_numbers"]:
+                pk = _canonical_phone_key(ph)
+                if pk:
+                    existing_by_phone.setdefault(pk, doc)
             imported += 1
 
         if update_ops:

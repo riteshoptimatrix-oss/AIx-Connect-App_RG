@@ -35,6 +35,8 @@ from app.schemas.scan_card import ScannedContactResponse
 from app.services.activity_log_service import log_activity
 from app.services.leadfinder_service import (
     LeadFinderClientError,
+    _canonical_name_key,
+    _canonical_phone_key,
     _clean_digits,
     _parse_valid_coords,
     decrypt_api_key,
@@ -631,7 +633,8 @@ class EasyAdServerService:
 
         existing_by_ext: Dict[str, Dict[str, Any]] = {}
         existing_by_email: Dict[str, Dict[str, Any]] = {}
-        existing_by_name_phone: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        existing_by_phone: Dict[str, Dict[str, Any]] = {}
+        existing_by_name: Dict[str, Dict[str, Any]] = {}
         legacy_easyadserver_by_name: Dict[str, Dict[str, Any]] = {}
 
         async for doc in self.contacts.find(
@@ -643,14 +646,18 @@ class EasyAdServerService:
                 "client_request_id": 1,
                 "external_lead_hash": 1,
                 "full_name": 1,
+                "company": 1,
                 "email": 1,
                 "phone_numbers": 1,
                 "latitude": 1,
                 "longitude": 1,
                 "location_precision": 1,
+                "map_url": 1,
                 "address": 1,
                 "area": 1,
+                "plot_no": 1,
                 "website": 1,
+                "lead_category": 1,
             },
         ):
             ext_id = str(doc.get("external_lead_id") or "").strip()
@@ -659,18 +666,22 @@ class EasyAdServerService:
             em = str(doc.get("email") or "").strip().lower()
             if em:
                 existing_by_email[em] = doc
-            name_key = " ".join(str(doc.get("full_name") or "").lower().split())
+            nk = _canonical_name_key(str(doc.get("full_name") or doc.get("company") or ""))
             phones_list = doc.get("phone_numbers") or []
             for ph in phones_list:
-                d = _clean_digits(str(ph))
-                if name_key and len(d) >= 7:
-                    existing_by_name_phone[(name_key, d)] = doc
+                pk = _canonical_phone_key(str(ph))
+                if pk:
+                    existing_by_phone.setdefault(pk, doc)
+            if nk:
+                # Prefer non-easyadserver (manual / leadfinder) as primary cross-source match
+                if nk not in existing_by_name or existing_by_name[nk].get("lead_source") == LEAD_SOURCE_EASYADSERVER:
+                    existing_by_name[nk] = doc
             if (
                 doc.get("lead_source") == LEAD_SOURCE_EASYADSERVER
-                and name_key
+                and nk
                 and not phones_list
             ):
-                legacy_easyadserver_by_name[name_key] = doc
+                legacy_easyadserver_by_name[nk] = doc
 
         update_ops: List[UpdateOne] = []
         new_docs: List[Dict[str, Any]] = []
@@ -680,11 +691,75 @@ class EasyAdServerService:
 
         for lead in leads:
             ext_id = lead["external_lead_id"]
+            nk = _canonical_name_key(lead["full_name"] or lead["company"])
+
+            # First check cross-source match (email / canonical phone / canonical name)
+            # so EasyAdServer enriches existing LeadFinder/manual contacts without duplicating.
+            dup_doc = None
+            if lead["email"] and lead["email"] in existing_by_email:
+                cand = existing_by_email[lead["email"]]
+                if cand.get("lead_source") != LEAD_SOURCE_EASYADSERVER:
+                    dup_doc = cand
+            if dup_doc is None and lead["phone_numbers"]:
+                for ph in lead["phone_numbers"]:
+                    pk = _canonical_phone_key(ph)
+                    if pk and pk in existing_by_phone:
+                        cand = existing_by_phone[pk]
+                        if cand.get("lead_source") != LEAD_SOURCE_EASYADSERVER:
+                            dup_doc = cand
+                            break
+            if dup_doc is None and nk and nk in existing_by_name:
+                cand = existing_by_name[nk]
+                if cand.get("lead_source") != LEAD_SOURCE_EASYADSERVER:
+                    dup_doc = cand
+
+            if dup_doc is not None:
+                patch: Dict[str, Any] = {}
+                dup_has_coords = (
+                    dup_doc.get("latitude") is not None
+                    and dup_doc.get("longitude") is not None
+                )
+                if lead["latitude"] is not None and lead["longitude"] is not None and (
+                    not dup_has_coords
+                    or (
+                        lead["location_precision"] == "exact"
+                        and dup_doc.get("location_precision") != "exact"
+                    )
+                ):
+                    patch["latitude"] = lead["latitude"]
+                    patch["longitude"] = lead["longitude"]
+                    patch["map_url"] = lead["map_url"]
+                    patch["location_precision"] = lead["location_precision"]
+                    patch["location_source"] = lead["location_source"]
+                elif not dup_doc.get("map_url") and lead["map_url"]:
+                    patch["map_url"] = lead["map_url"]
+                existing_addr = str(dup_doc.get("address") or "").strip()
+                if lead["address"] and len(lead["address"]) > len(existing_addr):
+                    patch["address"] = lead["address"]
+                if not dup_doc.get("area") and lead["area"]:
+                    patch["area"] = lead["area"]
+                if not dup_doc.get("plot_no") and lead["plot_no"]:
+                    patch["plot_no"] = lead["plot_no"]
+                if not dup_doc.get("website") and lead["website"]:
+                    patch["website"] = lead["website"]
+                if not dup_doc.get("email") and lead["email"]:
+                    patch["email"] = lead["email"]
+                if not dup_doc.get("lead_category") and lead["lead_category"]:
+                    patch["lead_category"] = lead["lead_category"]
+                if not dup_doc.get("phone_numbers") and lead["phone_numbers"]:
+                    patch["phone_numbers"] = lead["phone_numbers"]
+                if patch:
+                    patch["updated_at"] = synced_at
+                    update_ops.append(UpdateOne({"_id": dup_doc["_id"]}, {"$set": patch}))
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
             existing = existing_by_ext.get(ext_id)
             if existing is None:
                 # Upgrade legacy phone-less EasyAdServer records in place (avoids duplicates)
-                name_key = " ".join(lead["full_name"].lower().split())
-                existing = legacy_easyadserver_by_name.pop(name_key, None)
+                existing = legacy_easyadserver_by_name.pop(nk, None)
             if existing is not None:
                 old_hash = str(existing.get("external_lead_hash") or "")
                 had_coords = (
@@ -736,12 +811,13 @@ class EasyAdServerService:
             if lead["email"] and lead["email"] in existing_by_email:
                 dup_doc = existing_by_email[lead["email"]]
             if dup_doc is None and lead["phone_numbers"]:
-                name_key = " ".join(lead["full_name"].lower().split())
                 for ph in lead["phone_numbers"]:
-                    d = _clean_digits(ph)
-                    if name_key and len(d) >= 7 and (name_key, d) in existing_by_name_phone:
-                        dup_doc = existing_by_name_phone[(name_key, d)]
+                    pk = _canonical_phone_key(ph)
+                    if pk and pk in existing_by_phone:
+                        dup_doc = existing_by_phone[pk]
                         break
+            if dup_doc is None and nk and nk in existing_by_name:
+                dup_doc = existing_by_name[nk]
 
             if dup_doc is not None:
                 patch: Dict[str, Any] = {}
@@ -800,6 +876,12 @@ class EasyAdServerService:
             existing_by_ext[ext_id] = doc
             if lead["email"]:
                 existing_by_email[lead["email"]] = doc
+            if nk:
+                existing_by_name.setdefault(nk, doc)
+            for ph in lead["phone_numbers"]:
+                pk = _canonical_phone_key(ph)
+                if pk:
+                    existing_by_phone.setdefault(pk, doc)
             imported += 1
 
         if update_ops:
