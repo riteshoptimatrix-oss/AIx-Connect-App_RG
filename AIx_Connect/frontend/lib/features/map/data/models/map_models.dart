@@ -97,6 +97,7 @@ class MapContact {
 
   bool get isConnection => sourceType == 'connection';
   bool get isLeadFinder => leadSource == 'leadfinder_agent';
+  bool get isEasyAdServer => leadSource == 'easyadserver';
   bool get isNetworkHighlight => isConnection || isDiscovered;
 
   String get sourceDisplayLabel {
@@ -104,6 +105,8 @@ class MapContact {
     switch (leadSource) {
       case 'leadfinder_agent':
         return 'LeadFinderAgent';
+      case 'easyadserver':
+        return 'EasyAdServer';
       case 'scanned_card':
         return 'Scanned Card';
       case 'csv_import':

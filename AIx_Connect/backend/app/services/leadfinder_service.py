@@ -1444,6 +1444,27 @@ class LeadFinderService:
                 "connection_status": conn_status,
             },
         )
+        if payload.is_enabled and conn_status == "connected":
+            try:
+                from app.models.notification import NOTIFICATION_TYPE_LEADFINDER
+                from app.services.notifications_service import NotificationsService
+
+                leads_total = (last_sync_summary or {}).get("total_fetched", 0)
+                preview = (
+                    f"{leads_total} LeadFinderAgent leads are ready on your Map & Contacts."
+                    if leads_total
+                    else "Your LeadFinderAgent API access is now active. Tap to sync leads."
+                )
+                await NotificationsService(self.db).create_and_emit_notification(
+                    recipient_id=uid,
+                    sender_id=admin.id,
+                    notif_type=NOTIFICATION_TYPE_LEADFINDER,
+                    title="LeadFinderAgent Access Enabled",
+                    message_preview=preview,
+                    dedupe_key=f"lf_cfg:{uid}:{int(now.timestamp())}",
+                )
+            except Exception as exc:
+                logger.warning("LeadFinder config notification skipped: %s", exc)
         return await self.get_admin_config()
 
     async def _validate_and_fetch_live(
@@ -1722,6 +1743,24 @@ class LeadFinderService:
             ),
             metadata={"target_user_id": uid, "target_user_email": target_email},
         )
+        if summary.imported_count > 0 or summary.updated_count > 0:
+            try:
+                from app.models.notification import NOTIFICATION_TYPE_LEADFINDER
+                from app.services.notifications_service import NotificationsService
+
+                await NotificationsService(self.db).create_and_emit_notification(
+                    recipient_id=uid,
+                    sender_id=admin.id,
+                    notif_type=NOTIFICATION_TYPE_LEADFINDER,
+                    title="New LeadFinder Leads Synced",
+                    message_preview=(
+                        f"{summary.imported_count} new, {summary.updated_count} updated "
+                        "leads are now available in your Map & Contacts."
+                    ),
+                    dedupe_key=f"lf_sync:{uid}:{int(now.timestamp())}",
+                )
+            except Exception as exc:
+                logger.warning("LeadFinder sync notification skipped: %s", exc)
         config = await self.get_admin_config()
         return AdminLeadFinderSyncResponse(
             success=True,

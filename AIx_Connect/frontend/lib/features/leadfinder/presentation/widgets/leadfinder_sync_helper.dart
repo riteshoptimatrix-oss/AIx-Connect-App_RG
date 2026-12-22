@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/services/local_notification_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
@@ -145,6 +146,14 @@ Future<bool> triggerLeadFinderLeadsSync(
   final summaryText = result.enrichmentQueuedCount > 0
       ? '$baseSummary Resolving map links via Gemini & Google Maps...'
       : baseSummary;
+
+  if (result.importedCount > 0 || result.updatedCount > 0) {
+    LocalNotificationService.instance.showLeadSyncNotification(
+      totalFetched: result.totalFetched,
+      importedCount: result.importedCount,
+      updatedCount: result.updatedCount,
+    );
+  }
 
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(

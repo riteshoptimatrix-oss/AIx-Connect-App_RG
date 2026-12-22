@@ -317,4 +317,78 @@ class AdminRepository {
     );
     return AdminLeadFinderConfigData.fromJson(json);
   }
+
+  Future<AdminLeadFinderConfigData> fetchEasyAdServerConfig() async {
+    final json = await apiClient.get(
+      '/admin/integrations/easyadserver',
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<AdminLeadFinderConfigData> updateUserEasyAdServerKey(
+    String userId, {
+    String? apiKey,
+    required bool isEnabled,
+    bool validateConnection = true,
+  }) async {
+    final encoded = Uri.encodeComponent(userId);
+    final body = <String, dynamic>{
+      'is_enabled': isEnabled,
+      'validate_connection': validateConnection,
+    };
+    if (apiKey != null && apiKey.trim().isNotEmpty) {
+      body['api_key'] = apiKey.trim();
+    }
+    final json = await apiClient.put(
+      '/admin/integrations/easyadserver/users/$encoded',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<AdminLeadFinderConfigData> validateUserEasyAdServerKey(
+    String userId, {
+    String? apiKey,
+  }) async {
+    final encoded = Uri.encodeComponent(userId);
+    final body = <String, dynamic>{};
+    if (apiKey != null && apiKey.trim().isNotEmpty) {
+      body['api_key'] = apiKey.trim();
+    }
+    final json = await apiClient.post(
+      '/admin/integrations/easyadserver/users/$encoded/validate',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
+
+  Future<({String message, AdminLeadFinderConfigData config})>
+      triggerUserEasyAdServerSync(String userId) async {
+    final encoded = Uri.encodeComponent(userId);
+    final json = await apiClient.post(
+      '/admin/integrations/easyadserver/users/$encoded/sync',
+      requiresAuth: true,
+    );
+    final rawCfg = json['config'];
+    return (
+      message: (json['message'] ?? 'Sync completed.').toString(),
+      config: rawCfg is Map<String, dynamic>
+          ? AdminLeadFinderConfigData.fromJson(rawCfg)
+          : await fetchEasyAdServerConfig(),
+    );
+  }
+
+  Future<AdminLeadFinderConfigData> deleteUserEasyAdServerKey(
+    String userId,
+  ) async {
+    final encoded = Uri.encodeComponent(userId);
+    final json = await apiClient.delete(
+      '/admin/integrations/easyadserver/users/$encoded',
+      requiresAuth: true,
+    );
+    return AdminLeadFinderConfigData.fromJson(json);
+  }
 }

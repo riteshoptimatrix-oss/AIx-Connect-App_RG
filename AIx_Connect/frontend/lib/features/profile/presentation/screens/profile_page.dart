@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/config/app_config.dart';
+import '../../../../core/services/local_notification_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/data/models/user_model.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
@@ -810,7 +811,7 @@ class _AccountDetailsCard extends StatelessWidget {
   }
 }
 
-class _SecurityAndPreferencesCard extends StatelessWidget {
+class _SecurityAndPreferencesCard extends StatefulWidget {
   const _SecurityAndPreferencesCard({
     required this.isLoading,
     required this.onResetPassword,
@@ -826,7 +827,65 @@ class _SecurityAndPreferencesCard extends StatelessWidget {
   final VoidCallback onLogout;
 
   @override
+  State<_SecurityAndPreferencesCard> createState() =>
+      _SecurityAndPreferencesCardState();
+}
+
+class _SecurityAndPreferencesCardState
+    extends State<_SecurityAndPreferencesCard> {
+  bool _notificationsEnabled = LocalNotificationService.instance.isUserEnabled;
+  bool _permissionGranted =
+      LocalNotificationService.instance.isPermissionGranted;
+  bool _updatingNotif = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNotificationState();
+  }
+
+  Future<void> _syncNotificationState() async {
+    final granted =
+        await LocalNotificationService.instance.refreshPermissionStatus();
+    if (!mounted) return;
+    setState(() {
+      _permissionGranted = granted;
+      _notificationsEnabled = LocalNotificationService.instance.isUserEnabled;
+    });
+  }
+
+  Future<void> _toggleNotifications(bool value) async {
+    if (_updatingNotif) return;
+    setState(() => _updatingNotif = true);
+    final active = await LocalNotificationService.instance.setUserEnabled(value);
+    if (!mounted) return;
+    setState(() {
+      _updatingNotif = false;
+      _notificationsEnabled = LocalNotificationService.instance.isUserEnabled;
+      _permissionGranted =
+          LocalNotificationService.instance.isPermissionGranted;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          value
+              ? (active
+                  ? 'Notifications enabled.'
+                  : 'Please allow notification permission in device settings.')
+              : 'Device notifications muted.',
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final isLoading = widget.isLoading;
+    final onResetPassword = widget.onResetPassword;
+    final onShowTerms = widget.onShowTerms;
+    final onShowPrivacy = widget.onShowPrivacy;
+    final onLogout = widget.onLogout;
+
     return Material(
       color: AppColors.surfaceWhite,
       shape: RoundedRectangleBorder(
@@ -847,6 +906,38 @@ class _SecurityAndPreferencesCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            secondary: Icon(
+              (_notificationsEnabled && _permissionGranted)
+                  ? Icons.notifications_active_outlined
+                  : Icons.notifications_off_outlined,
+              color: (_notificationsEnabled && _permissionGranted)
+                  ? AppColors.indigoPrimary
+                  : AppColors.textMuted,
+            ),
+            title: const Text(
+              'Device Notifications',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              !_notificationsEnabled
+                  ? 'Muted in app • Tap to enable alerts'
+                  : (_permissionGranted
+                      ? 'Allowed • Messages, requests, events & leads'
+                      : 'Permission required • Tap to allow alerts'),
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            value: _notificationsEnabled && _permissionGranted,
+            onChanged: _updatingNotif ? null : _toggleNotifications,
+          ),
+          const Divider(height: 12, color: AppColors.borderLight),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(

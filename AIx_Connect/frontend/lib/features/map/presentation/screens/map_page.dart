@@ -17,6 +17,7 @@ import '../../../connections/presentation/screens/private_chat_page.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../contacts/presentation/screens/add_contact_page.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../easyadserver/presentation/widgets/easyadserver_sync_helper.dart';
 import '../../../events/data/models/event_models.dart';
 import '../../../events/presentation/providers/events_provider.dart';
 import '../../../events/presentation/screens/event_detail_page.dart';
@@ -411,11 +412,20 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  Future<void> _handleFetchEasyAdServerLeads(MapProvider provider) async {
+    final ok = await triggerEasyAdServerLeadsSync(context);
+    if (ok && mounted) {
+      _hasAutoFittedPins = false;
+      _fitPinsAndUser(provider);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final provider = context.watch<MapProvider>();
     final lfProvider = watchLeadFinderProviderSafely(context);
+    final easProvider = watchEasyAdServerProviderSafely(context);
     final canAskNetwork = auth.user?.canUseAskMyNetwork ?? false;
 
     if (provider.sessionExpired) {
@@ -453,6 +463,10 @@ class _MapPageState extends State<MapPage> {
             leadFinderStatus: lfProvider?.status,
             onFetchLeadFinderTap: lfProvider != null
                 ? () => _handleFetchLeadFinderLeads(provider)
+                : null,
+            isSyncingEasyAdServer: easProvider?.isSyncing ?? false,
+            onFetchEasyAdServerTap: easProvider != null
+                ? () => _handleFetchEasyAdServerLeads(provider)
                 : null,
           ),
         if (!showAskResults &&
@@ -1538,6 +1552,8 @@ class _MapControlsHeader extends StatelessWidget {
     this.isSyncingLeadFinder = false,
     this.leadFinderStatus,
     this.onFetchLeadFinderTap,
+    this.isSyncingEasyAdServer = false,
+    this.onFetchEasyAdServerTap,
   });
 
   final MapProvider provider;
@@ -1550,6 +1566,8 @@ class _MapControlsHeader extends StatelessWidget {
   final bool isSyncingLeadFinder;
   final UserLeadFinderStatus? leadFinderStatus;
   final VoidCallback? onFetchLeadFinderTap;
+  final bool isSyncingEasyAdServer;
+  final VoidCallback? onFetchEasyAdServerTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1658,13 +1676,17 @@ class _MapControlsHeader extends StatelessWidget {
                   : null,
             ),
           ),
-          if (onFetchLeadFinderTap != null) ...[
+          if (onFetchLeadFinderTap != null || onFetchEasyAdServerTap != null) ...[
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: isSyncingLeadFinder ? null : onFetchLeadFinderTap,
+                if (onFetchLeadFinderTap != null)
+                  FilledButton.icon(
+                    onPressed:
+                        isSyncingLeadFinder ? null : onFetchLeadFinderTap,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.magentaRose,
                       foregroundColor: Colors.white,
@@ -1696,10 +1718,43 @@ class _MapControlsHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
+                if (onFetchEasyAdServerTap != null)
+                  FilledButton.icon(
+                    onPressed:
+                        isSyncingEasyAdServer ? null : onFetchEasyAdServerTap,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.ceruleanAccent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: isSyncingEasyAdServer
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.campaign_rounded, size: 18),
+                    label: Text(
+                      isSyncingEasyAdServer
+                          ? 'Fetching EasyAdServer...'
+                          : 'EasyAdServer Leads',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
                 if (leadFinderStatus != null &&
-                    leadFinderStatus!.userLeadsCount > 0) ...[
-                  const SizedBox(width: 8),
+                    leadFinderStatus!.userLeadsCount > 0)
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -1718,7 +1773,6 @@ class _MapControlsHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                ],
               ],
             ),
           ],
@@ -2025,6 +2079,12 @@ class _SelectedContactMapCard extends StatelessWidget {
                     label: 'LeadFinderAgent',
                     color: AppColors.indigoPrimary,
                   )
+                else if (contact.isEasyAdServer)
+                  const _TagPill(
+                    icon: Icons.campaign_rounded,
+                    label: 'EasyAdServer',
+                    color: AppColors.ceruleanAccent,
+                  )
                 else if (contact.isDiscovered)
                   const _TagPill(
                     icon: Icons.travel_explore_rounded,
@@ -2323,6 +2383,12 @@ class _MapListContactTile extends StatelessWidget {
                     icon: Icons.auto_awesome_rounded,
                     label: 'LeadFinderAgent',
                     color: AppColors.indigoPrimary,
+                  )
+                else if (contact.isEasyAdServer)
+                  const _TagPill(
+                    icon: Icons.campaign_rounded,
+                    label: 'EasyAdServer',
+                    color: AppColors.ceruleanAccent,
                   )
                 else if (contact.isDiscovered)
                   const _TagPill(

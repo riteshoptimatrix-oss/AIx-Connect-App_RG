@@ -123,6 +123,23 @@ class MongoDBManager:
             name="idx_user_leadfinder_user_email",
         )
 
+        user_easyadserver_configs = self.db["user_easyadserver_configs"]
+        await user_easyadserver_configs.create_index(
+            [("user_id", ASCENDING)],
+            unique=True,
+            name="uq_user_easyadserver_user_id",
+        )
+        await user_easyadserver_configs.create_index(
+            [("user_email", ASCENDING)],
+            name="idx_user_easyadserver_user_email",
+        )
+
+        easyadserver_logs = self.db["easyadserver_sync_logs"]
+        await easyadserver_logs.create_index(
+            [("created_at", DESCENDING)],
+            name="idx_easyadserver_logs_created",
+        )
+
         leadfinder_cache = self.db["leadfinder_leads_cache"]
         await leadfinder_cache.create_index(
             [("external_lead_id", ASCENDING)],

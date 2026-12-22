@@ -11,6 +11,7 @@ LEAD_SOURCE_MANUAL = "manual"
 LEAD_SOURCE_CSV_IMPORT = "csv_import"
 LEAD_SOURCE_SHARED_QR = "shared_qr"
 LEAD_SOURCE_LEADFINDER = "leadfinder_agent"
+LEAD_SOURCE_EASYADSERVER = "easyadserver"
 
 
 def generate_share_token() -> str:

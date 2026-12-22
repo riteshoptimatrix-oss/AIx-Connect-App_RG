@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/constants/app_assets.dart';
+import '../../../../core/services/local_notification_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
@@ -18,6 +19,7 @@ import '../../../map/presentation/providers/map_provider.dart';
 import '../../../map/presentation/screens/map_page.dart';
 import '../../../profile/presentation/screens/profile_page.dart';
 import '../../../scan_card/presentation/screens/scan_card_page.dart';
+import '../widgets/aix_bottom_nav_bar.dart';
 
 class MainShellScreen extends StatefulWidget {
   const MainShellScreen({super.key, this.initialIndex = 0});
@@ -38,6 +40,36 @@ class _MainShellScreenState extends State<MainShellScreen> {
     super.initState();
     _currentIndex = widget.initialIndex;
     _initDeepLinks();
+    _initNotifications();
+  }
+
+  void _initNotifications() {
+    LocalNotificationService.instance.onNotificationTap = (payload) {
+      if (!mounted) return;
+      switch (payload) {
+        case 'new_message':
+        case 'connection_request':
+        case 'connection_accepted':
+        case 'connection_rejected':
+          _navigateToTab(4);
+        case 'new_event':
+        case 'meeting_invite':
+        case 'meeting_rsvp':
+        case 'meeting_updated':
+        case 'meeting_cancelled':
+          _navigateToTab(5);
+        case 'leadfinder_update':
+        case 'easyadserver_update':
+          _navigateToTab(1);
+        default:
+          break;
+      }
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        LocalNotificationService.instance.requestPermissionIfNeeded();
+      }
+    });
   }
 
   Future<void> _initDeepLinks() async {
@@ -69,6 +101,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   @override
   void dispose() {
     _linkSub?.cancel();
+    LocalNotificationService.instance.onNotificationTap = null;
     super.dispose();
   }
 
@@ -392,94 +425,42 @@ class _MainShellScreenState extends State<MainShellScreen> {
               ),
             ),
           ),
-          bottomNavigationBar: Container(
-            decoration: const BoxDecoration(
-              color: AppColors.surfaceWhite,
-              border: Border(
-                top: BorderSide(color: AppColors.borderLight),
+          bottomNavigationBar: AixBottomNavBar(
+            currentIndex: _currentIndex,
+            onDestinationSelected: _navigateToTab,
+            destinations: [
+              const AixNavDestination(
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                label: 'Home',
               ),
-            ),
-            child: NavigationBar(
-              selectedIndex: _currentIndex,
-              onDestinationSelected: _navigateToTab,
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              destinations: [
-                const NavigationDestination(
-                  icon: Icon(
-                    Icons.home_outlined,
-                    color: AppColors.textSecondary,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.home_rounded,
-                    color: AppColors.indigoPrimary,
-                  ),
-                  label: 'Home',
-                ),
-                const NavigationDestination(
-                  icon: Icon(
-                    Icons.map_outlined,
-                    color: AppColors.textSecondary,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.map_rounded,
-                    color: AppColors.indigoPrimary,
-                  ),
-                  label: 'Map',
-                ),
-                const NavigationDestination(
-                  icon: Icon(
-                    Icons.document_scanner_outlined,
-                    color: AppColors.textSecondary,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.document_scanner_rounded,
-                    color: AppColors.indigoPrimary,
-                  ),
-                  label: 'Scan Card',
-                ),
-                const NavigationDestination(
-                  icon: Icon(
-                    Icons.contacts_outlined,
-                    color: AppColors.textSecondary,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.contacts_rounded,
-                    color: AppColors.indigoPrimary,
-                  ),
-                  label: 'Contacts',
-                ),
-                NavigationDestination(
-                  icon: Badge.count(
-                    count: connectionsAlertCount,
-                    isLabelVisible: connectionsAlertCount > 0,
-                    child: const Icon(
-                      Icons.people_outline_rounded,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  selectedIcon: Badge.count(
-                    count: connectionsAlertCount,
-                    isLabelVisible: connectionsAlertCount > 0,
-                    child: const Icon(
-                      Icons.people_rounded,
-                      color: AppColors.indigoPrimary,
-                    ),
-                  ),
-                  label: 'Connections',
-                ),
-                const NavigationDestination(
-                  icon: Icon(
-                    Icons.event_note_outlined,
-                    color: AppColors.textSecondary,
-                  ),
-                  selectedIcon: Icon(
-                    Icons.event_note_rounded,
-                    color: AppColors.indigoPrimary,
-                  ),
-                  label: 'EventHub',
-                ),
-              ],
-            ),
+              const AixNavDestination(
+                icon: Icons.map_outlined,
+                selectedIcon: Icons.map_rounded,
+                label: 'Map',
+              ),
+              const AixNavDestination(
+                icon: Icons.document_scanner_outlined,
+                selectedIcon: Icons.document_scanner_rounded,
+                label: 'Scan Card',
+              ),
+              const AixNavDestination(
+                icon: Icons.contacts_outlined,
+                selectedIcon: Icons.contacts_rounded,
+                label: 'Contacts',
+              ),
+              AixNavDestination(
+                icon: Icons.people_outline_rounded,
+                selectedIcon: Icons.people_rounded,
+                label: 'Connections',
+                badgeCount: connectionsAlertCount,
+              ),
+              const AixNavDestination(
+                icon: Icons.event_note_outlined,
+                selectedIcon: Icons.event_note_rounded,
+                label: 'EventHub',
+              ),
+            ],
           ),
         );
       },

@@ -6,6 +6,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/network/api_exception.dart';
+import '../../../../core/services/local_notification_service.dart';
 import '../../data/models/connection_models.dart';
 import '../../data/repositories/connections_repository.dart';
 
@@ -200,6 +201,7 @@ class ConnectionsProvider extends ChangeNotifier {
               _notifications.where((n) => !n.isRead).length;
           _notificationsLoaded = true;
           _incomingNotificationController.add(notif);
+          unawaited(LocalNotificationService.instance.showAppNotification(notif));
           notifyListeners();
         }
       } else if (type == 'notification_read') {

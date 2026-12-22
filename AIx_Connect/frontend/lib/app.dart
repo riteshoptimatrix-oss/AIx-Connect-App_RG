@@ -17,6 +17,8 @@ import 'features/dashboard/data/repositories/dashboard_repository.dart';
 import 'features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'features/events/data/repositories/events_repository.dart';
 import 'features/events/presentation/providers/events_provider.dart';
+import 'features/easyadserver/data/repositories/easyadserver_repository.dart';
+import 'features/easyadserver/presentation/providers/easyadserver_provider.dart';
 import 'features/leadfinder/data/repositories/leadfinder_repository.dart';
 import 'features/leadfinder/presentation/providers/leadfinder_provider.dart';
 import 'features/map/data/repositories/map_repository.dart';
@@ -42,6 +44,7 @@ class AixConnectApp extends StatelessWidget {
     this.eventsProvider,
     this.meetingsProvider,
     this.leadFinderProvider,
+    this.easyAdServerProvider,
   });
 
   final AuthProvider? authProvider;
@@ -55,6 +58,7 @@ class AixConnectApp extends StatelessWidget {
   final EventsProvider? eventsProvider;
   final MeetingsProvider? meetingsProvider;
   final LeadFinderProvider? leadFinderProvider;
+  final EasyAdServerProvider? easyAdServerProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +145,13 @@ class AixConnectApp extends StatelessWidget {
               leadFinderProvider ??
               LeadFinderProvider(
                 repository: LeadFinderRepository(apiClient: apiClient),
+              ),
+        ),
+        ChangeNotifierProvider<EasyAdServerProvider>(
+          create: (_) =>
+              easyAdServerProvider ??
+              EasyAdServerProvider(
+                repository: EasyAdServerRepository(apiClient: apiClient),
               ),
         ),
       ],

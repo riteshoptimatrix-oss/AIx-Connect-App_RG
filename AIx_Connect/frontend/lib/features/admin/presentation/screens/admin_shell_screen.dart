@@ -7,6 +7,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../providers/admin_provider.dart';
+import 'admin_easyadserver_view.dart';
 import 'admin_leadfinder_view.dart';
 import 'admin_management_views.dart';
 import 'admin_platform_views.dart';
@@ -17,6 +18,7 @@ enum AdminSection {
   logs("User's Logs", Icons.history_rounded),
   contacts('Contacts & Cards', Icons.contacts_outlined),
   leadFinderAccess("LeadFinderAgent's Leads Access", Icons.travel_explore_rounded),
+  easyAdServerAccess('EasyAdServer Leads Access', Icons.campaign_rounded),
   categories('Business Categories', Icons.category_outlined),
   connections('Connections Monitor', Icons.hub_outlined),
   media('Media Manager', Icons.folder_shared_outlined),
@@ -63,6 +65,8 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
         return const AdminContactsView();
       case AdminSection.leadFinderAccess:
         return const AdminLeadFinderAccessView();
+      case AdminSection.easyAdServerAccess:
+        return const AdminEasyAdServerAccessView();
       case AdminSection.categories:
         return const AdminCategoriesView();
       case AdminSection.connections:

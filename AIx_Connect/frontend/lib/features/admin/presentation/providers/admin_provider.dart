@@ -30,6 +30,11 @@ class AdminProvider extends ChangeNotifier {
   String? busyLeadFinderUserId;
   String? leadFinderActionMessage;
 
+  AdminLeadFinderConfigData? easyAdServerConfig;
+  bool isEasyAdServerActionBusy = false;
+  String? busyEasyAdServerUserId;
+  String? easyAdServerActionMessage;
+
   Future<void> _run(Future<void> Function() task) async {
     isLoading = true;
     errorMessage = null;
@@ -480,6 +485,133 @@ class AdminProvider extends ChangeNotifier {
     } finally {
       isLeadFinderActionBusy = false;
       busyLeadFinderUserId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadEasyAdServerConfig() => _run(() async {
+        easyAdServerConfig = await repository.fetchEasyAdServerConfig();
+      });
+
+  Future<bool> saveUserEasyAdServerKey({
+    required String userId,
+    String? apiKey,
+    required bool isEnabled,
+    bool validateConnection = true,
+  }) async {
+    if (isEasyAdServerActionBusy) return false;
+    isEasyAdServerActionBusy = true;
+    busyEasyAdServerUserId = userId;
+    errorMessage = null;
+    easyAdServerActionMessage = null;
+    notifyListeners();
+    try {
+      final updatedOverview = await repository.updateUserEasyAdServerKey(
+        userId,
+        apiKey: apiKey,
+        isEnabled: isEnabled,
+        validateConnection: validateConnection,
+      );
+      easyAdServerConfig = updatedOverview;
+      final userCfg = updatedOverview.findUserConfig(userId);
+      easyAdServerActionMessage =
+          'Saved settings (${userCfg?.statusLabel ?? updatedOverview.statusLabel}).';
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to save EasyAdServer API token.';
+      return false;
+    } finally {
+      isEasyAdServerActionBusy = false;
+      busyEasyAdServerUserId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> validateUserEasyAdServerKey(
+    String userId, {
+    String? apiKey,
+  }) async {
+    if (isEasyAdServerActionBusy) return false;
+    isEasyAdServerActionBusy = true;
+    busyEasyAdServerUserId = userId;
+    errorMessage = null;
+    easyAdServerActionMessage = null;
+    notifyListeners();
+    try {
+      final updatedOverview = await repository.validateUserEasyAdServerKey(
+        userId,
+        apiKey: apiKey,
+      );
+      easyAdServerConfig = updatedOverview;
+      final userCfg = updatedOverview.findUserConfig(userId);
+      easyAdServerActionMessage =
+          'Connection check: ${userCfg?.statusLabel ?? 'Checked'}';
+      return userCfg?.connectionStatus == 'connected';
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to validate EasyAdServer API token.';
+      return false;
+    } finally {
+      isEasyAdServerActionBusy = false;
+      busyEasyAdServerUserId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> syncUserEasyAdServerNow(String userId) async {
+    if (isEasyAdServerActionBusy) return false;
+    isEasyAdServerActionBusy = true;
+    busyEasyAdServerUserId = userId;
+    errorMessage = null;
+    easyAdServerActionMessage = null;
+    notifyListeners();
+    try {
+      final res = await repository.triggerUserEasyAdServerSync(userId);
+      easyAdServerConfig = res.config;
+      easyAdServerActionMessage = res.message;
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      try {
+        easyAdServerConfig = await repository.fetchEasyAdServerConfig();
+      } catch (_) {}
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to synchronize EasyAdServer leads.';
+      return false;
+    } finally {
+      isEasyAdServerActionBusy = false;
+      busyEasyAdServerUserId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> removeUserEasyAdServerKey(String userId) async {
+    if (isEasyAdServerActionBusy) return false;
+    isEasyAdServerActionBusy = true;
+    busyEasyAdServerUserId = userId;
+    errorMessage = null;
+    easyAdServerActionMessage = null;
+    notifyListeners();
+    try {
+      final updatedOverview = await repository.deleteUserEasyAdServerKey(userId);
+      easyAdServerConfig = updatedOverview;
+      easyAdServerActionMessage = 'Removed EasyAdServer API token.';
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      return false;
+    } catch (_) {
+      errorMessage = 'Failed to remove EasyAdServer API token.';
+      return false;
+    } finally {
+      isEasyAdServerActionBusy = false;
+      busyEasyAdServerUserId = null;
       notifyListeners();
     }
   }

@@ -7,6 +7,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../easyadserver/presentation/widgets/easyadserver_sync_helper.dart';
 import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../map/presentation/providers/map_provider.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
@@ -148,7 +149,9 @@ class _ContactsPageState extends State<ContactsPage> {
   Widget build(BuildContext context) {
     final provider = context.watch<ContactsProvider>();
     final lfProvider = watchLeadFinderProviderSafely(context);
+    final easProvider = watchEasyAdServerProviderSafely(context);
     final isSyncingLeads = lfProvider?.isSyncing ?? false;
+    final isSyncingEas = easProvider?.isSyncing ?? false;
 
     if (provider.sessionExpired) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -300,6 +303,7 @@ class _ContactsPageState extends State<ContactsPage> {
                       for (final src in const [
                         ('all', 'All'),
                         ('leadfinder_agent', 'LeadFinderAgent'),
+                        ('easyadserver', 'EasyAdServer'),
                         ('scanned_card', 'Scanned'),
                         ('manual', 'Manual'),
                         ('csv_import', 'Imported'),
@@ -337,6 +341,29 @@ class _ContactsPageState extends State<ContactsPage> {
                               : "LeadFinderAgent's Leads",
                         ),
                       ),
+                      if (easProvider != null) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: isSyncingEas
+                              ? null
+                              : () => triggerEasyAdServerLeadsSync(
+                                    context,
+                                    onOpenMap: widget.onOpenMapTab,
+                                  ),
+                          icon: isSyncingEas
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.campaign_rounded, size: 16),
+                          label: Text(
+                            isSyncingEas ? 'Syncing...' : 'EasyAdServer Leads',
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -551,6 +578,8 @@ class _ContactCard extends StatelessWidget {
     switch (contact.effectiveLeadSource) {
       case 'leadfinder_agent':
         return AppColors.indigoPrimary;
+      case 'easyadserver':
+        return AppColors.ceruleanAccent;
       case 'scanned_card':
         return AppColors.magentaRose;
       case 'csv_import':
@@ -643,9 +672,11 @@ class _ContactCard extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (contact.isLeadFinder) ...[
+                        if (contact.isLeadFinder || contact.isEasyAdServer) ...[
                           Icon(
-                            Icons.auto_awesome_rounded,
+                            contact.isEasyAdServer
+                                ? Icons.campaign_rounded
+                                : Icons.auto_awesome_rounded,
                             size: 11,
                             color: badgeColor,
                           ),

@@ -114,11 +114,14 @@ class SavedScannedContact {
   }
 
   bool get isLeadFinder => effectiveLeadSource == 'leadfinder_agent';
+  bool get isEasyAdServer => effectiveLeadSource == 'easyadserver';
 
   String get sourceDisplayLabel {
     switch (effectiveLeadSource) {
       case 'leadfinder_agent':
         return 'LeadFinderAgent';
+      case 'easyadserver':
+        return 'EasyAdServer';
       case 'scanned_card':
         return 'Scanned';
       case 'csv_import':

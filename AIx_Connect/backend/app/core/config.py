@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     LEADFINDER_API_BASE_URL: str = "https://leadfinder.easymsgsender.com"
     LEADFINDER_TIMEOUT_SECONDS: float = 20.0
 
+    # EasyAdServer Integration
+    EASYADSERVER_API_URL: str = "https://easyadserver.com/api/v1/get_contacts.php"
+    EASYADSERVER_TIMEOUT_SECONDS: float = 20.0
+
     # Location & Map Enrichment Pipeline
     NOMINATIM_USER_AGENT: str = "AIxConnect/1.0 (https://aix-connect-app-rg.onrender.com)"
     NOMINATIM_TIMEOUT_SECONDS: float = 6.0

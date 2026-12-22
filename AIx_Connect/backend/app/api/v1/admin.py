@@ -36,6 +36,7 @@ from app.schemas.leadfinder import (
     AdminUserLeadFinderKeyUpdateRequest,
 )
 from app.services.admin_service import AdminService
+from app.services.easyadserver_service import EasyAdServerService
 from app.services.leadfinder_service import LeadFinderService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -380,6 +381,81 @@ async def admin_delete_user_leadfinder_config(
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> AdminLeadFinderConfigResponse:
     return await LeadFinderService(db).delete_admin_user_config(
+        user_id,
+        admin,
+    )
+
+
+@router.get(
+    "/integrations/easyadserver",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_get_easyadserver_config(
+    _: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await EasyAdServerService(db).get_admin_config()
+
+
+@router.put(
+    "/integrations/easyadserver/users/{user_id}",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_update_user_easyadserver_config(
+    user_id: str,
+    payload: AdminUserLeadFinderKeyUpdateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await EasyAdServerService(db).update_admin_user_config(
+        user_id,
+        payload,
+        admin,
+    )
+
+
+@router.post(
+    "/integrations/easyadserver/users/{user_id}/validate",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_validate_user_easyadserver_key(
+    user_id: str,
+    payload: AdminLeadFinderValidateRequest = AdminLeadFinderValidateRequest(),
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await EasyAdServerService(db).validate_admin_user_key(
+        user_id,
+        admin,
+        override_api_key=payload.api_key,
+    )
+
+
+@router.post(
+    "/integrations/easyadserver/users/{user_id}/sync",
+    response_model=AdminLeadFinderSyncResponse,
+)
+async def admin_sync_user_easyadserver(
+    user_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderSyncResponse:
+    return await EasyAdServerService(db).trigger_admin_user_sync(
+        user_id,
+        admin,
+    )
+
+
+@router.delete(
+    "/integrations/easyadserver/users/{user_id}",
+    response_model=AdminLeadFinderConfigResponse,
+)
+async def admin_delete_user_easyadserver_config(
+    user_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminLeadFinderConfigResponse:
+    return await EasyAdServerService(db).delete_admin_user_config(
         user_id,
         admin,
     )
