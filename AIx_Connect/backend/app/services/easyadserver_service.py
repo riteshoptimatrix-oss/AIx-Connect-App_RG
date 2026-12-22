@@ -51,13 +51,39 @@ logger = logging.getLogger("aix_connect.easyadserver")
 
 PROVIDER_NAME = "easyadserver"
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_GMAPS_COORD_RE = re.compile(
+    r"!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)"
+    r"|@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)"
+    r"|[?&](?:q|query)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)"
+)
 _MAX_PAGES_PER_SYNC = 100
 _MAX_INLINE_GEOCODES = 15
 
 
+def _extract_coords_from_map_url(url: str) -> Optional[Tuple[float, float]]:
+    """Extract (lat, lng) from a Google Maps URL (e.g. !3d..!4d.. or @lat,lng)."""
+    if not url:
+        return None
+    match = _GMAPS_COORD_RE.search(url)
+    if not match:
+        return None
+    groups = match.groups()
+    if groups[0] is not None and groups[1] is not None:
+        return _parse_valid_coords(groups[0], groups[1])
+    if groups[2] is not None and groups[3] is not None:
+        return _parse_valid_coords(groups[2], groups[3])
+    if groups[4] is not None and groups[5] is not None:
+        return _parse_valid_coords(groups[4], groups[5])
+    return None
+
+
 def _extract_phones(raw: Dict[str, Any]) -> List[str]:
+    country_code = _pick_first_str(raw, ("country_code", "dial_code", "isd_code"))
+    cc_digits = _clean_digits(country_code)
+
     candidates: List[str] = []
     for key in (
+        "number",
         "phone",
         "primary_phone",
         "phone_number",
@@ -88,6 +114,19 @@ def _extract_phones(raw: Dict[str, Any]) -> List[str]:
         if not cleaned:
             continue
         digits = _clean_digits(cleaned)
+        # Prepend country_code when EasyAdServer sends separate country_code + bare number
+        if (
+            cc_digits
+            and not cleaned.startswith("+")
+            and digits
+            and (
+                len(digits) == 10
+                or (len(digits) < 10 and not digits.startswith(cc_digits))
+            )
+        ):
+            prefix = country_code if country_code.startswith("+") else f"+{cc_digits}"
+            cleaned = f"{prefix} {cleaned}"
+            digits = _clean_digits(cleaned)
         dedupe_key = digits if len(digits) >= 7 else cleaned.lower()
         if dedupe_key not in seen_keys:
             seen_keys.add(dedupe_key)
@@ -140,7 +179,15 @@ def normalize_easyadserver_record(raw: Any) -> Optional[Dict[str, Any]]:
 
     category = _pick_first_str(
         raw,
-        ("category", "industry", "source", "campaign", "campaign_name", "lead_type"),
+        (
+            "business_category",
+            "category",
+            "industry",
+            "source",
+            "campaign",
+            "campaign_name",
+            "lead_type",
+        ),
     )[:150]
     designation = _pick_first_str(
         raw, ("designation", "job_title", "title", "role")
@@ -176,6 +223,9 @@ def normalize_easyadserver_record(raw: Any) -> Optional[Dict[str, Any]]:
     )
     area = (extracted_area or raw_area or city)[:150]
 
+    raw_google_location = _pick_first_str(
+        raw, ("google_location", "google_maps_url", "map_url", "maps_url")
+    )
     raw_lat = raw.get("latitude") if raw.get("latitude") is not None else raw.get("lat")
     raw_lng = (
         raw.get("longitude")
@@ -183,13 +233,20 @@ def normalize_easyadserver_record(raw: Any) -> Optional[Dict[str, Any]]:
         else (raw.get("lng") if raw.get("lng") is not None else raw.get("lon"))
     )
     coords = _parse_valid_coords(raw_lat, raw_lng)
+    location_source = "easyadserver_api" if coords is not None else ""
+    if coords is None and raw_google_location:
+        coords = _extract_coords_from_map_url(raw_google_location)
+        if coords is not None:
+            location_source = "easyadserver_google_location"
+
     lat = coords[0] if coords else None
     lng = coords[1] if coords else None
-    map_url = (
-        f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
-        if coords is not None
-        else ""
-    )
+    if raw_google_location.lower().startswith(("http://", "https://")):
+        map_url = raw_google_location[:1000]
+    elif coords is not None:
+        map_url = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+    else:
+        map_url = ""
 
     note_parts: List[str] = ["Source: EasyAdServer"]
     if category:
@@ -219,6 +276,7 @@ def normalize_easyadserver_record(raw: Any) -> Optional[Dict[str, Any]]:
             plot_no,
             f"{lat:.7f}" if lat is not None else "",
             f"{lng:.7f}" if lng is not None else "",
+            map_url,
         ]
     )
     lead_hash = hashlib.sha256(hash_payload.encode("utf-8")).hexdigest()
@@ -241,7 +299,7 @@ def normalize_easyadserver_record(raw: Any) -> Optional[Dict[str, Any]]:
         "longitude": lng,
         "map_url": map_url,
         "location_precision": "exact" if coords is not None else "",
-        "location_source": "easyadserver_api" if coords is not None else "",
+        "location_source": location_source,
         "other_info": other_info,
         "lead_hash": lead_hash,
     }
@@ -574,11 +632,13 @@ class EasyAdServerService:
         existing_by_ext: Dict[str, Dict[str, Any]] = {}
         existing_by_email: Dict[str, Dict[str, Any]] = {}
         existing_by_name_phone: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        legacy_easyadserver_by_name: Dict[str, Dict[str, Any]] = {}
 
         async for doc in self.contacts.find(
             {"user_id": user_id},
             {
                 "_id": 1,
+                "lead_source": 1,
                 "external_lead_id": 1,
                 "client_request_id": 1,
                 "external_lead_hash": 1,
@@ -587,6 +647,7 @@ class EasyAdServerService:
                 "phone_numbers": 1,
                 "latitude": 1,
                 "longitude": 1,
+                "location_precision": 1,
                 "address": 1,
                 "area": 1,
                 "website": 1,
@@ -599,10 +660,17 @@ class EasyAdServerService:
             if em:
                 existing_by_email[em] = doc
             name_key = " ".join(str(doc.get("full_name") or "").lower().split())
-            for ph in doc.get("phone_numbers") or []:
+            phones_list = doc.get("phone_numbers") or []
+            for ph in phones_list:
                 d = _clean_digits(str(ph))
                 if name_key and len(d) >= 7:
                     existing_by_name_phone[(name_key, d)] = doc
+            if (
+                doc.get("lead_source") == LEAD_SOURCE_EASYADSERVER
+                and name_key
+                and not phones_list
+            ):
+                legacy_easyadserver_by_name[name_key] = doc
 
         update_ops: List[UpdateOne] = []
         new_docs: List[Dict[str, Any]] = []
@@ -613,13 +681,23 @@ class EasyAdServerService:
         for lead in leads:
             ext_id = lead["external_lead_id"]
             existing = existing_by_ext.get(ext_id)
+            if existing is None:
+                # Upgrade legacy phone-less EasyAdServer records in place (avoids duplicates)
+                name_key = " ".join(lead["full_name"].lower().split())
+                existing = legacy_easyadserver_by_name.pop(name_key, None)
             if existing is not None:
                 old_hash = str(existing.get("external_lead_hash") or "")
                 had_coords = (
                     existing.get("latitude") is not None
                     and existing.get("longitude") is not None
                 )
-                coords_upgraded = not had_coords and lead["latitude"] is not None
+                coords_upgraded = (
+                    not had_coords and lead["latitude"] is not None
+                ) or (
+                    lead["location_precision"] == "exact"
+                    and existing.get("location_precision") != "exact"
+                    and lead["latitude"] is not None
+                )
                 if old_hash != lead["lead_hash"] or coords_upgraded:
                     update_fields: Dict[str, Any] = {
                         "full_name": lead["full_name"],

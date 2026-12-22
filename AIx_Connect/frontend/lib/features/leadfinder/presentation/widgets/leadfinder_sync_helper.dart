@@ -144,7 +144,7 @@ Future<bool> triggerLeadFinderLeadsSync(
       : 'Synced ${result.totalFetched} LeadFinderAgent lead${result.totalFetched == 1 ? '' : 's'} '
           '(${result.importedCount} new, ${result.updatedCount} updated).';
   final summaryText = result.enrichmentQueuedCount > 0
-      ? '$baseSummary Resolving map links via Gemini & Google Maps...'
+      ? '$baseSummary Resolving map links via AI & Google Maps...'
       : baseSummary;
 
   if (result.importedCount > 0 || result.updatedCount > 0) {

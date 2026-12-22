@@ -1824,8 +1824,8 @@ class _LeadFinderEnrichmentBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   current.isNotEmpty
-                      ? 'Resolving Gemini & Maps link ($completed/${status.enrichmentTotal}): $current'
-                      : 'Resolving Gemini & Maps links ($completed/${status.enrichmentTotal})...',
+                      ? 'Resolving AI & Maps link ($completed/${status.enrichmentTotal}): $current'
+                      : 'Resolving AI & Maps links ($completed/${status.enrichmentTotal})...',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
