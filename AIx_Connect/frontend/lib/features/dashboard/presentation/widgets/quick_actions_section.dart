@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../easyadserver/presentation/widgets/easyadserver_sync_helper.dart';
 import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../providers/dashboard_provider.dart';
 import 'dashboard_section_card.dart';
@@ -80,7 +81,11 @@ class QuickActionsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lfProvider = watchLeadFinderProviderSafely(context);
+    final easProvider = watchEasyAdServerProviderSafely(context);
+    final hasLfAccess = lfProvider?.hasAccess ?? false;
+    final hasEasAccess = easProvider?.hasAccess ?? false;
     final isSyncingLeads = lfProvider?.isSyncing ?? false;
+    final isSyncingEas = easProvider?.isSyncing ?? false;
 
     return DashboardCard(
       child: Column(
@@ -102,19 +107,34 @@ class QuickActionsSection extends StatelessWidget {
                   color: AppColors.magentaRose,
                   onTap: onScanCardTap,
                 ),
-                _ActionTile(
-                  icon: Icons.travel_explore_rounded,
-                  label: "LeadFinderAgent's Leads",
-                  color: AppColors.indigoPrimary,
-                  isLoading: isSyncingLeads,
-                  onTap: isSyncingLeads
-                      ? () {}
-                      : () => triggerLeadFinderLeadsSync(
-                            context,
-                            onOpenMap: onOpenMapTab,
-                            onOpenContacts: onOpenContactsTab,
-                          ),
-                ),
+                if (hasLfAccess)
+                  _ActionTile(
+                    icon: Icons.travel_explore_rounded,
+                    label: "LeadFinderAgent's Leads",
+                    color: AppColors.indigoPrimary,
+                    isLoading: isSyncingLeads,
+                    onTap: isSyncingLeads
+                        ? () {}
+                        : () => triggerLeadFinderLeadsSync(
+                              context,
+                              onOpenMap: onOpenMapTab,
+                              onOpenContacts: onOpenContactsTab,
+                            ),
+                  ),
+                if (hasEasAccess)
+                  _ActionTile(
+                    icon: Icons.campaign_rounded,
+                    label: 'EasyAdServer Leads',
+                    color: AppColors.ceruleanAccent,
+                    isLoading: isSyncingEas,
+                    onTap: isSyncingEas
+                        ? () {}
+                        : () => triggerEasyAdServerLeadsSync(
+                              context,
+                              onOpenMap: onOpenMapTab,
+                              onOpenContacts: onOpenContactsTab,
+                            ),
+                  ),
                 _ActionTile(
                   icon: Icons.file_upload_outlined,
                   label: 'Import Contacts',
@@ -143,44 +163,37 @@ class QuickActionsSection extends StatelessWidget {
               }
 
               if (maxW < 620) {
-                return Column(
-                  children: [
+                final rows = <Widget>[];
+                for (int i = 0; i < buttons.length; i += 2) {
+                  if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+                  rows.add(
                     IntrinsicHeight(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(child: buttons[0]),
+                          Expanded(child: buttons[i]),
                           const SizedBox(width: 10),
-                          Expanded(child: buttons[1]),
+                          Expanded(
+                            child: i + 1 < buttons.length
+                                ? buttons[i + 1]
+                                : const SizedBox.shrink(),
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(child: buttons[2]),
-                          const SizedBox(width: 10),
-                          Expanded(child: buttons[3]),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
+                  );
+                }
+                return Column(children: rows);
               }
 
               return IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: buttons[0]),
-                    const SizedBox(width: 10),
-                    Expanded(child: buttons[1]),
-                    const SizedBox(width: 10),
-                    Expanded(child: buttons[2]),
-                    const SizedBox(width: 10),
-                    Expanded(child: buttons[3]),
+                    for (int i = 0; i < buttons.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 10),
+                      Expanded(child: buttons[i]),
+                    ],
                   ],
                 ),
               );

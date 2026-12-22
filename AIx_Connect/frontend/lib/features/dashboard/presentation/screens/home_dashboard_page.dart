@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../easyadserver/presentation/widgets/easyadserver_sync_helper.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../providers/dashboard_provider.dart';
 import '../widgets/ask_network_search_section.dart';
 import '../widgets/dashboard_feeds_sections.dart';
@@ -31,6 +33,8 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         context.read<DashboardProvider>().loadDashboard();
+        readLeadFinderProviderSafely(context)?.loadStatus();
+        readEasyAdServerProviderSafely(context)?.loadStatus();
       }
     });
   }

@@ -39,6 +39,8 @@ class _ContactsPageState extends State<ContactsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         context.read<ContactsProvider>().loadContacts();
+        readLeadFinderProviderSafely(context)?.loadStatus();
+        readEasyAdServerProviderSafely(context)?.loadStatus();
       }
     });
   }
@@ -150,6 +152,8 @@ class _ContactsPageState extends State<ContactsPage> {
     final provider = context.watch<ContactsProvider>();
     final lfProvider = watchLeadFinderProviderSafely(context);
     final easProvider = watchEasyAdServerProviderSafely(context);
+    final hasLfAccess = lfProvider?.hasAccess ?? false;
+    final hasEasAccess = easProvider?.hasAccess ?? false;
     final isSyncingLeads = lfProvider?.isSyncing ?? false;
     final isSyncingEas = easProvider?.isSyncing ?? false;
 
@@ -300,10 +304,14 @@ class _ContactsPageState extends State<ContactsPage> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      for (final src in const [
+                      for (final src in [
                         ('all', 'All'),
-                        ('leadfinder_agent', 'LeadFinderAgent'),
-                        ('easyadserver', 'EasyAdServer'),
+                        if (hasLfAccess ||
+                            provider.contacts.any((c) => c.isLeadFinder))
+                          ('leadfinder_agent', 'LeadFinderAgent'),
+                        if (hasEasAccess ||
+                            provider.contacts.any((c) => c.isEasyAdServer))
+                          ('easyadserver', 'EasyAdServer'),
                         ('scanned_card', 'Scanned'),
                         ('manual', 'Manual'),
                         ('csv_import', 'Imported'),
@@ -319,30 +327,34 @@ class _ContactsPageState extends State<ContactsPage> {
                             ),
                           ),
                         ),
-                      OutlinedButton.icon(
-                        onPressed: isSyncingLeads
-                            ? null
-                            : () => triggerLeadFinderLeadsSync(
-                                  context,
-                                  onOpenMap: widget.onOpenMapTab,
+                      if (hasLfAccess)
+                        OutlinedButton.icon(
+                          onPressed: isSyncingLeads
+                              ? null
+                              : () => triggerLeadFinderLeadsSync(
+                                    context,
+                                    onOpenMap: widget.onOpenMapTab,
+                                  ),
+                          icon: isSyncingLeads
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.travel_explore_rounded,
+                                  size: 16,
                                 ),
-                        icon: isSyncingLeads
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.travel_explore_rounded, size: 16),
-                        label: Text(
-                          isSyncingLeads
-                              ? 'Syncing...'
-                              : "LeadFinderAgent's Leads",
+                          label: Text(
+                            isSyncingLeads
+                                ? 'Syncing...'
+                                : "LeadFinderAgent's Leads",
+                          ),
                         ),
-                      ),
-                      if (easProvider != null) ...[
-                        const SizedBox(width: 8),
+                      if (hasEasAccess) ...[
+                        if (hasLfAccess) const SizedBox(width: 8),
                         OutlinedButton.icon(
                           onPressed: isSyncingEas
                               ? null

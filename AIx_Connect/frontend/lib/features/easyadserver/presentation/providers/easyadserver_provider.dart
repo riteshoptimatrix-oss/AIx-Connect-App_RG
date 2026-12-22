@@ -17,6 +17,7 @@ class EasyAdServerProvider extends ChangeNotifier {
   UserLeadFinderSyncResult? _lastSyncResult;
 
   UserLeadFinderStatus? get status => _status;
+  bool get hasAccess => _status?.hasAccess ?? false;
   bool get isLoadingStatus => _isLoadingStatus;
   bool get isSyncing => _isSyncing;
   bool get sessionExpired => _sessionExpired;

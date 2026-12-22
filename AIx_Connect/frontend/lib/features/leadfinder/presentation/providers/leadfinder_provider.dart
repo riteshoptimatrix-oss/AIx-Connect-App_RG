@@ -23,6 +23,7 @@ class LeadFinderProvider extends ChangeNotifier {
   bool _isPollingTick = false;
 
   UserLeadFinderStatus? get status => _status;
+  bool get hasAccess => _status?.hasAccess ?? false;
   bool get isLoadingStatus => _isLoadingStatus;
   bool get isSyncing => _isSyncing;
   bool get isEnriching => _status?.enrichmentInProgress ?? false;

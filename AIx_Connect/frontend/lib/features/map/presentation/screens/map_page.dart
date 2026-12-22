@@ -95,6 +95,7 @@ class _MapPageState extends State<MapPage> {
           });
           lfProvider.loadStatus();
         }
+        readEasyAdServerProviderSafely(context)?.loadStatus();
       }
       if (mounted && widget.isActive) {
         _syncCameraAfterLoad(provider);
@@ -461,11 +462,11 @@ class _MapPageState extends State<MapPage> {
             },
             isSyncingLeadFinder: lfProvider?.isSyncing ?? false,
             leadFinderStatus: lfProvider?.status,
-            onFetchLeadFinderTap: lfProvider != null
+            onFetchLeadFinderTap: (lfProvider?.hasAccess ?? false)
                 ? () => _handleFetchLeadFinderLeads(provider)
                 : null,
             isSyncingEasyAdServer: easProvider?.isSyncing ?? false,
-            onFetchEasyAdServerTap: easProvider != null
+            onFetchEasyAdServerTap: (easProvider?.hasAccess ?? false)
                 ? () => _handleFetchEasyAdServerLeads(provider)
                 : null,
           ),

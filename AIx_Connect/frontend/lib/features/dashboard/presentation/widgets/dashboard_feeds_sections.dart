@@ -21,6 +21,7 @@ class LeadFinderSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<DashboardProvider>();
     final lfProvider = watchLeadFinderProviderSafely(context);
+    final hasLfAccess = lfProvider?.hasAccess ?? false;
     final isSyncing = lfProvider?.isSyncing ?? false;
 
     return DashboardCard(
@@ -38,28 +39,29 @@ class LeadFinderSection extends StatelessWidget {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FilledButton.icon(
-                onPressed: isSyncing
-                    ? null
-                    : () => triggerLeadFinderLeadsSync(
-                          context,
-                          onOpenMap: onOpenMap,
-                          onOpenContacts: onOpenContacts,
-                        ),
-                icon: isSyncing
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.travel_explore_rounded, size: 17),
-                label: Text(
-                  isSyncing ? 'Syncing Leads...' : "LeadFinderAgent's Leads",
+              if (hasLfAccess)
+                FilledButton.icon(
+                  onPressed: isSyncing
+                      ? null
+                      : () => triggerLeadFinderLeadsSync(
+                            context,
+                            onOpenMap: onOpenMap,
+                            onOpenContacts: onOpenContacts,
+                          ),
+                  icon: isSyncing
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.travel_explore_rounded, size: 17),
+                  label: Text(
+                    isSyncing ? 'Syncing Leads...' : "LeadFinderAgent's Leads",
+                  ),
                 ),
-              ),
               if (provider.leads.isNotEmpty && onOpenMap != null)
                 TextButton.icon(
                   onPressed: onOpenMap,
@@ -77,6 +79,13 @@ class LeadFinderSection extends StatelessWidget {
           const SizedBox(height: 12),
           if (provider.isLoading)
             const DashboardLoadingBlock()
+          else if (!hasLfAccess && provider.leads.isEmpty)
+            const DashboardEmptyState(
+              icon: Icons.lock_outline_rounded,
+              title: 'LeadFinderAgent not enabled',
+              subtitle:
+                  'Ask Admin to assign your LeadFinderAgent API key to unlock syncing.',
+            )
           else if (!provider.leadsAvailable)
             const DashboardEmptyState(
               icon: Icons.hub_outlined,

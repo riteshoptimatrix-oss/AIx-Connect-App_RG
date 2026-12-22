@@ -31,6 +31,8 @@ class UserLeadFinderStatus {
   final String? enrichmentError;
   final String message;
 
+  bool get hasAccess => isConfigured && isEnabled && isAuthorized;
+
   factory UserLeadFinderStatus.fromJson(Map<String, dynamic> json) {
     return UserLeadFinderStatus(
       isEnabled: json['is_enabled'] as bool? ?? false,

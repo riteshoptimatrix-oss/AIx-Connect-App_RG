@@ -14,7 +14,9 @@ import '../../../connections/presentation/providers/connections_provider.dart';
 import '../../../connections/presentation/screens/connections_page.dart';
 import '../../../contacts/presentation/screens/contacts_page.dart';
 import '../../../dashboard/presentation/screens/home_dashboard_page.dart';
+import '../../../easyadserver/presentation/widgets/easyadserver_sync_helper.dart';
 import '../../../event_hub/presentation/screens/event_hub_page.dart';
+import '../../../leadfinder/presentation/widgets/leadfinder_sync_helper.dart';
 import '../../../map/presentation/providers/map_provider.dart';
 import '../../../map/presentation/screens/map_page.dart';
 import '../../../profile/presentation/screens/profile_page.dart';
@@ -68,6 +70,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         LocalNotificationService.instance.requestPermissionIfNeeded();
+        readLeadFinderProviderSafely(context)?.loadStatus(force: true);
+        readEasyAdServerProviderSafely(context)?.loadStatus(force: true);
       }
     });
   }
