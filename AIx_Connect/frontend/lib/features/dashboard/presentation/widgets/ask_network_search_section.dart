@@ -47,34 +47,71 @@ class _AskNetworkSearchSectionState extends State<AskNetworkSearchSection> {
             textInputAction: TextInputAction.search,
             onSubmitted: (_) => _submitSearch(),
             decoration: InputDecoration(
+              filled: true,
+              fillColor: AppColors.surfaceSubtle.withValues(alpha: 0.72),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 13,
+              ),
               hintText:
                   'Search by ${provider.searchFilter.label.toLowerCase()}...',
               prefixIcon: const Icon(
                 Icons.search_rounded,
                 color: AppColors.textSecondary,
               ),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_controller.text.isNotEmpty)
-                    IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () {
-                        _controller.clear();
-                        provider.searchNetwork('');
-                        setState(() {});
-                      },
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(28),
+                borderSide: BorderSide(
+                  color: AppColors.borderLight.withValues(alpha: 0.9),
+                ),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(28),
+                borderSide: BorderSide(
+                  color: AppColors.borderLight.withValues(alpha: 0.9),
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(28),
+                borderSide: const BorderSide(
+                  color: AppColors.indigoPrimary,
+                  width: 1.4,
+                ),
+              ),
+              suffixIcon: Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_controller.text.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _controller.clear();
+                          provider.searchNetwork('');
+                          setState(() {});
+                        },
+                      ),
+                    Material(
+                      color: AppColors.indigoPrimary.withValues(alpha: 0.12),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        onTap: _submitSearch,
+                        customBorder: const CircleBorder(),
+                        child: const SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 18,
+                            color: AppColors.indigoPrimary,
+                          ),
+                        ),
+                      ),
                     ),
-                  IconButton(
-                    tooltip: 'Search network',
-                    icon: const Icon(
-                      Icons.arrow_forward_rounded,
-                      color: AppColors.indigoPrimary,
-                    ),
-                    onPressed: _submitSearch,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             onChanged: (_) => setState(() {}),
@@ -88,18 +125,22 @@ class _AskNetworkSearchSectionState extends State<AskNetworkSearchSection> {
               return ChoiceChip(
                 label: Text(filter.label),
                 selected: selected,
-                selectedColor: AppColors.indigoPrimary.withValues(alpha: 0.14),
+                shape: const StadiumBorder(),
+                showCheckmark: false,
+                backgroundColor: AppColors.surfaceSubtle.withValues(alpha: 0.7),
+                selectedColor: AppColors.indigoPrimary.withValues(alpha: 0.12),
                 labelStyle: TextStyle(
                   fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected
                       ? AppColors.indigoPrimary
                       : AppColors.textSecondary,
                 ),
                 side: BorderSide(
                   color: selected
-                      ? AppColors.indigoPrimary
-                      : AppColors.borderLight,
+                      ? AppColors.indigoPrimary.withValues(alpha: 0.35)
+                      : AppColors.borderLight.withValues(alpha: 0.8),
+                  width: 0.8,
                 ),
                 onSelected: (_) => provider.setSearchFilter(filter),
               );

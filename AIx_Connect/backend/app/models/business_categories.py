@@ -1,4 +1,5 @@
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ASCENDING
@@ -129,3 +130,97 @@ async def ensure_business_categories_seeded(db: AsyncIOMotorDatabase) -> None:
             },
             upsert=True,
         )
+
+
+_IGNORED_DYNAMIC_CATEGORIES = {
+    "",
+    "other",
+    "others",
+    "general",
+    "misc",
+    "miscellaneous",
+    "na",
+    "n/a",
+    "none",
+    "null",
+    "unknown",
+    "owner",
+    "founder",
+    "co-founder",
+    "cofounder",
+    "director",
+    "managing director",
+    "ceo",
+    "cto",
+    "cfo",
+    "coo",
+    "partner",
+    "proprietor",
+    "manager",
+    "sales manager",
+    "marketing manager",
+    "business owner",
+    "executive",
+    "employee",
+    "staff",
+}
+
+
+async def ensure_dynamic_business_category(
+    db: AsyncIOMotorDatabase,
+    raw_name: str,
+    *,
+    keyword_hint: str = "",
+    source: str = "scan_card",
+) -> Optional[str]:
+    """Automatically register a newly discovered business category if missing.
+
+    Skips empty values, generic job titles, and categories that already match
+    an existing category slug, name, or keyword.
+    """
+    cleaned = re.sub(r"\s+", " ", (raw_name or "").strip())
+    if len(cleaned) < 3 or len(cleaned) > 60:
+        return None
+    lower = cleaned.lower()
+    if lower in _IGNORED_DYNAMIC_CATEGORIES:
+        return None
+
+    slug = re.sub(r"[^a-z0-9]+", "_", lower).strip("_")[:48]
+    if not slug or slug in _IGNORED_DYNAMIC_CATEGORIES:
+        return None
+
+    col = db["business_categories"]
+    existing = await col.find_one(
+        {
+            "$or": [
+                {"slug": slug},
+                {"name": {"$regex": f"^{re.escape(cleaned)}$", "$options": "i"}},
+                {"keywords": lower},
+            ]
+        },
+        {"slug": 1},
+    )
+    if existing is not None:
+        return str(existing.get("slug") or slug)
+
+    keywords = [lower]
+    hint_clean = re.sub(r"\s+", " ", (keyword_hint or "").strip()).lower()
+    if hint_clean and len(hint_clean) >= 3 and hint_clean not in keywords:
+        keywords.append(hint_clean[:60])
+
+    display_name = cleaned if any(ch.isupper() for ch in cleaned) else cleaned.title()
+    await col.update_one(
+        {"slug": slug},
+        {
+            "$setOnInsert": {
+                "slug": slug,
+                "name": display_name,
+                "keywords": keywords,
+                "sort_order": 50,
+                "is_active": True,
+                "source": source,
+            }
+        },
+        upsert=True,
+    )
+    return slug

@@ -65,11 +65,13 @@ class _HomeDashboardPageState extends State<HomeDashboardPage> {
     return LayoutBuilder(
       builder: (context, viewportConstraints) {
         final horizontalPadding =
-            viewportConstraints.maxWidth >= 600 ? 24.0 : 16.0;
+            viewportConstraints.maxWidth >= 600 ? 24.0 : 14.0;
         return SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: horizontalPadding,
-            vertical: 18,
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            10,
+            horizontalPadding,
+            20,
           ),
           child: SizedBox(
               width: double.infinity,

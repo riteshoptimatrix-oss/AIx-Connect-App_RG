@@ -40,6 +40,77 @@ class AdminRepository {
     );
   }
 
+  Future<AdminUserListItem> createUser({
+    required String fullName,
+    required String email,
+    required String password,
+    String username = '',
+    String headline = '',
+    String company = '',
+    String businessName = '',
+    String role = 'user',
+    String userType = 'explorer',
+    bool isActive = true,
+  }) async {
+    final json = await apiClient.post(
+      '/admin/users',
+      body: {
+        'full_name': fullName.trim(),
+        'email': email.trim(),
+        'password': password,
+        'username': username.trim(),
+        'headline': headline.trim(),
+        'company': company.trim(),
+        'business_name': businessName.trim(),
+        'role': role,
+        'user_type': userType,
+        'is_active': isActive,
+      },
+      requiresAuth: true,
+    );
+    return AdminUserListItem.fromJson(json);
+  }
+
+  Future<AdminUserListItem> updateUser(
+    String userId, {
+    String? fullName,
+    String? email,
+    String? username,
+    String? headline,
+    String? company,
+    String? businessName,
+    String? role,
+    String? userType,
+    bool? isActive,
+    String? password,
+  }) async {
+    final encoded = Uri.encodeComponent(userId);
+    final body = <String, dynamic>{};
+    if (fullName != null) body['full_name'] = fullName.trim();
+    if (email != null) body['email'] = email.trim();
+    if (username != null) body['username'] = username.trim();
+    if (headline != null) body['headline'] = headline.trim();
+    if (company != null) body['company'] = company.trim();
+    if (businessName != null) body['business_name'] = businessName.trim();
+    if (role != null) body['role'] = role;
+    if (userType != null) body['user_type'] = userType;
+    if (isActive != null) body['is_active'] = isActive;
+    if (password != null && password.trim().isNotEmpty) {
+      body['password'] = password.trim();
+    }
+    final json = await apiClient.patch(
+      '/admin/users/$encoded',
+      body: body,
+      requiresAuth: true,
+    );
+    return AdminUserListItem.fromJson(json);
+  }
+
+  Future<void> deleteUser(String userId) async {
+    final encoded = Uri.encodeComponent(userId);
+    await apiClient.delete('/admin/users/$encoded', requiresAuth: true);
+  }
+
   Future<AdminUserListItem> updateUserStatus(
     String userId, {
     required bool isActive,

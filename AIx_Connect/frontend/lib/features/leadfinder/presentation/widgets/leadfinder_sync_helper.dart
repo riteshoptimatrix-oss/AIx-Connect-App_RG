@@ -7,6 +7,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../easyadserver/presentation/providers/easyadserver_provider.dart';
 import '../../../map/presentation/providers/map_provider.dart';
 import '../providers/leadfinder_provider.dart';
 
@@ -46,6 +47,11 @@ void resetUserSessionProviders(BuildContext context) {
   }
   try {
     context.read<LeadFinderProvider>().reset();
+  } on ProviderNotFoundException {
+    // Optional in isolated widget tests
+  }
+  try {
+    context.read<EasyAdServerProvider>().reset();
   } on ProviderNotFoundException {
     // Optional in isolated widget tests
   }

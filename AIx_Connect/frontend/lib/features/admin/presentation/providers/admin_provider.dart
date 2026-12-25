@@ -86,6 +86,112 @@ class AdminProvider extends ChangeNotifier {
     }
   }
 
+  Future<AdminUserListItem?> createUser({
+    required String fullName,
+    required String email,
+    required String password,
+    String username = '',
+    String headline = '',
+    String company = '',
+    String businessName = '',
+    String role = 'user',
+    String userType = 'explorer',
+    bool isActive = true,
+  }) async {
+    errorMessage = null;
+    try {
+      final created = await repository.createUser(
+        fullName: fullName,
+        email: email,
+        password: password,
+        username: username,
+        headline: headline,
+        company: company,
+        businessName: businessName,
+        role: role,
+        userType: userType,
+        isActive: isActive,
+      );
+      users = [created, ...users];
+      usersTotal += 1;
+      pickerUsers = [created, ...pickerUsers];
+      notifyListeners();
+      return created;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      errorMessage = 'Could not create user. Please try again.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<AdminUserListItem?> updateUser(
+    String userId, {
+    String? fullName,
+    String? email,
+    String? username,
+    String? headline,
+    String? company,
+    String? businessName,
+    String? role,
+    String? userType,
+    bool? isActive,
+    String? password,
+  }) async {
+    errorMessage = null;
+    try {
+      final updated = await repository.updateUser(
+        userId,
+        fullName: fullName,
+        email: email,
+        username: username,
+        headline: headline,
+        company: company,
+        businessName: businessName,
+        role: role,
+        userType: userType,
+        isActive: isActive,
+        password: password,
+      );
+      users = users.map((u) => u.id == userId ? updated : u).toList();
+      pickerUsers =
+          pickerUsers.map((u) => u.id == userId ? updated : u).toList();
+      notifyListeners();
+      return updated;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      errorMessage = 'Could not update user. Please try again.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> deleteUser(String userId) async {
+    errorMessage = null;
+    try {
+      await repository.deleteUser(userId);
+      users = users.where((u) => u.id != userId).toList();
+      usersTotal = (usersTotal - 1).clamp(0, 1 << 30);
+      pickerUsers = pickerUsers.where((u) => u.id != userId).toList();
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      errorMessage = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      errorMessage = 'Could not delete user. Please try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<bool> toggleUserStatus(String userId, {required bool isActive}) async {
     errorMessage = null;
     try {

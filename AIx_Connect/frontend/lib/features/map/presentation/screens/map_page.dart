@@ -1633,22 +1633,6 @@ class _MapControlsHeader extends StatelessWidget {
               ),
               const SizedBox(width: 2),
               IconButton(
-                tooltip: 'Scan Lead QR',
-                icon: const Icon(
-                  Icons.qr_code_scanner_rounded,
-                  color: AppColors.indigoPrimary,
-                ),
-                onPressed: onScanQrTap,
-              ),
-              IconButton(
-                tooltip: 'Add contact manually',
-                icon: const Icon(
-                  Icons.person_add_alt_1_rounded,
-                  color: AppColors.indigoPrimary,
-                ),
-                onPressed: onAddContactTap,
-              ),
-              IconButton(
                 tooltip: 'Refresh location & pins',
                 icon: const Icon(
                   Icons.refresh_rounded,

@@ -11,6 +11,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.core.config import get_settings
+from app.models.business_categories import ensure_dynamic_business_category
 from app.models.contact import new_contact_document, serialize_contact_document
 from app.schemas.scan_card import (
     ScannedContactCreate,
@@ -264,6 +265,19 @@ class ScanCardService:
             raise
 
         doc["_id"] = result.inserted_id
+        # Dynamically register newly discovered business category from scan/save
+        candidate_category = (payload.designation or "").strip()
+        if candidate_category:
+            try:
+                await ensure_dynamic_business_category(
+                    self.db,
+                    candidate_category,
+                    keyword_hint=(payload.company or "").strip(),
+                    source="scan_card" if is_scanned_card else "manual_contact",
+                )
+            except Exception:
+                # Non-fatal: never block contact saving
+                pass
         still_needs_upgrade = (
             not map_url
             or latitude is None

@@ -22,11 +22,13 @@ from app.schemas.admin import (
     AdminMediaResponse,
     AdminMessagesStatsResponse,
     AdminSystemHealthResponse,
+    AdminUserCreateRequest,
     AdminUserDetailResponse,
     AdminUserLeadFinderAccessRequest,
     AdminUserListItem,
     AdminUsersListResponse,
     AdminUserStatusUpdateRequest,
+    AdminUserUpdateRequest,
 )
 from app.schemas.auth import MessageResponse, UserResponse
 from app.schemas.leadfinder import (
@@ -94,6 +96,39 @@ async def admin_user_detail(
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> AdminUserDetailResponse:
     return await _svc(db).get_user_detail(user_id)
+
+
+@router.post("/users", response_model=AdminUserListItem, status_code=status.HTTP_201_CREATED)
+async def admin_create_user(
+    payload: AdminUserCreateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUserListItem:
+    return await _svc(db).create_user(payload=payload, admin=admin)
+
+
+@router.patch("/users/{user_id}", response_model=AdminUserListItem)
+async def admin_update_user(
+    user_id: str,
+    payload: AdminUserUpdateRequest,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> AdminUserListItem:
+    return await _svc(db).update_user(
+        target_user_id=user_id,
+        payload=payload,
+        admin=admin,
+    )
+
+
+@router.delete("/users/{user_id}", response_model=MessageResponse)
+async def admin_delete_user(
+    user_id: str,
+    admin: UserResponse = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> MessageResponse:
+    await _svc(db).delete_user(target_user_id=user_id, admin=admin)
+    return MessageResponse(message="User deleted successfully.")
 
 
 @router.patch("/users/{user_id}/status", response_model=AdminUserListItem)

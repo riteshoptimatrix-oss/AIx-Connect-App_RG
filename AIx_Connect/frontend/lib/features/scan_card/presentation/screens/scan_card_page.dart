@@ -6,11 +6,14 @@ import 'package:provider/provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../../auth/presentation/widgets/brand_button.dart';
 import '../../../auth/presentation/widgets/brand_text_field.dart';
 import '../../../contacts/presentation/providers/contacts_provider.dart';
+import '../../../contacts/presentation/screens/add_contact_page.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../map/presentation/providers/map_provider.dart';
+import '../../../qr/presentation/screens/qr_scanner_page.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../data/models/scan_card_models.dart';
 import '../providers/scan_card_provider.dart';
@@ -22,10 +25,12 @@ class ScanCardPage extends StatefulWidget {
     super.key,
     this.isActive = true,
     this.enableAutoCamera = true,
+    this.onOpenMapTab,
   });
 
   final bool isActive;
   final bool enableAutoCamera;
+  final VoidCallback? onOpenMapTab;
 
   @override
   State<ScanCardPage> createState() => _ScanCardPageState();
@@ -312,6 +317,58 @@ class _ScanCardPageState extends State<ScanCardPage> {
     _phoneControllers.clear();
   }
 
+  Future<void> _openAddContact() async {
+    final created = await Navigator.of(context).push<SavedScannedContact>(
+      MaterialPageRoute<SavedScannedContact>(
+        builder: (_) => const AddContactPage(),
+      ),
+    );
+    if (created == null || !mounted) return;
+
+    context.read<DashboardProvider>().loadDashboard(force: true);
+    context.read<ContactsProvider>().loadContacts(force: true);
+    try {
+      await context.read<MapProvider>().loadMapContacts(force: true);
+    } catch (_) {}
+    if (!mounted) return;
+    _showSnackBar('${created.fullName} added to Contacts & Map.');
+  }
+
+  Future<void> _scanLeadQr() async {
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        fullscreenDialog: true,
+        builder: (_) => const QrScannerPage(),
+      ),
+    );
+    if (raw == null || !mounted) return;
+
+    final token = MapProvider.extractShareTokenFromQr(raw);
+    if (token == null || token.isEmpty) {
+      _showSnackBar('Unrecognized AIx Connect QR code.', isError: true);
+      return;
+    }
+
+    final mapProvider = context.read<MapProvider>();
+    final ok = await mapProvider.openSharedLeadByToken(token);
+    if (!mounted) return;
+    if (!ok) {
+      _showSnackBar(
+        mapProvider.errorMessage ?? 'Lead not found for this QR code.',
+        isError: true,
+      );
+      return;
+    }
+
+    final opened = mapProvider.selectedContact;
+    if (opened != null && !opened.hasCoordinates) {
+      _showSnackBar('${opened.fullName} loaded (no GPS coordinates yet).');
+    } else if (opened != null) {
+      _showSnackBar('${opened.fullName} opened on Map.');
+    }
+    widget.onOpenMapTab?.call();
+  }
+
   void _showSnackBar(String message, {bool isError = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -343,13 +400,15 @@ class _ScanCardPageState extends State<ScanCardPage> {
 
     return LayoutBuilder(
       builder: (context, viewport) {
-        final horizontalPadding = viewport.maxWidth >= 600 ? 24.0 : 16.0;
+        final horizontalPadding = viewport.maxWidth >= 600 ? 24.0 : 14.0;
         final isWide = viewport.maxWidth >= 760;
 
         return SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: horizontalPadding,
-            vertical: 18,
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            10,
+            horizontalPadding,
+            20,
           ),
           child: SizedBox(
             width: double.infinity,
@@ -372,6 +431,11 @@ class _ScanCardPageState extends State<ScanCardPage> {
                           : provider.hasFrontImage
                               ? 1
                               : 0,
+                ),
+                const SizedBox(height: 12),
+                _ScanQuickActionsRow(
+                  onScanQrTap: _scanLeadQr,
+                  onAddContactTap: _openAddContact,
                 ),
                 const SizedBox(height: 16),
                 if (isWide)
@@ -553,6 +617,115 @@ class _ScanCardPageState extends State<ScanCardPage> {
   }
 }
 
+class _ScanQuickActionsRow extends StatelessWidget {
+  const _ScanQuickActionsRow({
+    required this.onScanQrTap,
+    required this.onAddContactTap,
+  });
+
+  final VoidCallback onScanQrTap;
+  final VoidCallback onAddContactTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _ScanQuickActionPill(
+            icon: Icons.qr_code_scanner_rounded,
+            label: 'Scan Lead QR',
+            color: AppColors.ceruleanAccent,
+            onTap: onScanQrTap,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ScanQuickActionPill(
+            icon: Icons.person_add_alt_1_rounded,
+            label: 'Add Manually',
+            color: AppColors.indigoPrimary,
+            onTap: onAddContactTap,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ScanQuickActionPill extends StatelessWidget {
+  const _ScanQuickActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.75),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(28),
+          splashColor: color.withValues(alpha: 0.10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: color.withValues(alpha: 0.12),
+                  ),
+                  child: Icon(icon, size: 17, color: color),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ScanStepIndicator extends StatelessWidget {
   const _ScanStepIndicator({required this.currentStep});
 
@@ -562,14 +735,24 @@ class _ScanStepIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     const steps = ['1. Capture Card', '2. AI OCR Extract', '3. Review & Save'];
 
-    return Material(
-      color: AppColors.surfaceWhite,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.borderLight),
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.75),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         child: Row(
           children: List.generate(steps.length, (index) {
             final isDone = index < currentStep;
@@ -725,60 +908,112 @@ class _ScanHeaderBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: AppColors.primaryGradient,
-        borderRadius: BorderRadius.circular(22),
+        gradient: AppColors.heroGradient,
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.20),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: Row(
+      child: Stack(
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(
-              Icons.document_scanner_outlined,
-              color: Colors.white,
-              size: 26,
+          Positioned(
+            top: -36,
+            right: -28,
+            child: IgnorePointer(
+              child: Container(
+                width: 140,
+                height: 140,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Smart Business Card Scanner',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const BrandSpectrumBar(height: 3),
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.45),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.document_scanner_outlined,
+                        color: Colors.white,
+                        size: 25,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Smart Business Card Scanner',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            hasResult
+                                ? 'Review, edit, and save extracted contact details below.'
+                                : 'Tap Camera to scan automatically, or Gallery to upload an image.',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.88),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (onReset != null) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: onReset,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.16),
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                        ),
+                        child: const Text('Reset'),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  hasResult
-                      ? 'Review, edit, and save extracted contact details below.'
-                      : 'Tap Camera to scan automatically, or Gallery to upload an image.',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.88),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          if (onReset != null) ...[
-            const SizedBox(width: 8),
-            TextButton(
-              onPressed: onReset,
-              style: TextButton.styleFrom(foregroundColor: Colors.white),
-              child: const Text('Reset'),
-            ),
-          ],
         ],
       ),
     );
@@ -824,39 +1059,69 @@ class _ExtractedContactFormCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surfaceWhite,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: AppColors.borderLight),
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.75),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.07),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 5,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Row(
-                children: [
-                  Icon(
-                    Icons.edit_note_rounded,
-                    color: AppColors.indigoPrimary,
-                    size: 24,
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Extracted Contact Details (Editable)',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+      child: Material(
+        color: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Form(
+            key: formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.indigoPrimary.withValues(alpha: 0.11),
+                        border: Border.all(
+                          color: AppColors.indigoPrimary.withValues(alpha: 0.18),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.edit_note_rounded,
+                        color: AppColors.indigoPrimary,
+                        size: 20,
                       ),
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(width: 11),
+                    const Expanded(
+                      child: Text(
+                        'Extracted Contact Details (Editable)',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                          letterSpacing: -0.25,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 6),
               const Text(
                 'Verify or correct any recognized fields before saving to your contacts.',
@@ -1137,6 +1402,7 @@ class _ExtractedContactFormCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -223,22 +223,35 @@ class _ActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.surfaceSubtle,
-      borderRadius: BorderRadius.circular(14),
+      color: AppColors.surfaceSubtle.withValues(alpha: 0.68),
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: isLoading ? null : onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        borderRadius: BorderRadius.circular(18),
+        splashColor: color.withValues(alpha: 0.10),
+        highlightColor: color.withValues(alpha: 0.05),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: color.withValues(alpha: 0.14),
+              width: 0.8,
+            ),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
+                  shape: BoxShape.circle,
                   color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: color.withValues(alpha: 0.18),
+                    width: 0.8,
+                  ),
                 ),
                 child: isLoading
                     ? Center(
@@ -253,7 +266,7 @@ class _ActionTile extends StatelessWidget {
                       )
                     : Icon(icon, color: color, size: 21),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 9),
               Text(
                 label,
                 textAlign: TextAlign.center,
@@ -263,6 +276,7 @@ class _ActionTile extends StatelessWidget {
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   color: AppColors.textPrimary,
+                  letterSpacing: -0.1,
                 ),
               ),
             ],

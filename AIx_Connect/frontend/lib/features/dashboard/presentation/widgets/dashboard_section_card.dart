@@ -21,23 +21,27 @@ class DashboardSectionHeader extends StatelessWidget {
     return Row(
       children: [
         Container(
-          width: 34,
-          height: 34,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
-            color: accentColor.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(11),
+            shape: BoxShape.circle,
+            color: accentColor.withValues(alpha: 0.11),
+            border: Border.all(
+              color: accentColor.withValues(alpha: 0.18),
+              width: 0.8,
+            ),
           ),
           child: Icon(icon, size: 18, color: accentColor),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 11),
         Expanded(
           child: Text(
             title,
             style: const TextStyle(
-              fontSize: 16.5,
+              fontSize: 16,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
-              letterSpacing: -0.2,
+              letterSpacing: -0.25,
             ),
           ),
         ),
@@ -63,11 +67,28 @@ class DashboardCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: AppColors.surfaceWhite,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.borderLight),
-        boxShadow: AppColors.softShadow(blur: 18, y: 6),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.75),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.07),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 5,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: child,
+      child: Material(
+        color: Colors.transparent,
+        child: child,
+      ),
     );
   }
 }
@@ -86,24 +107,36 @@ class DashboardEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSubtle.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.6),
+          width: 0.8,
+        ),
+      ),
       child: Column(
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 46,
+            height: 46,
             decoration: BoxDecoration(
-              color: AppColors.surfaceSubtle,
-              borderRadius: BorderRadius.circular(14),
+              shape: BoxShape.circle,
+              color: AppColors.surfaceWhite,
+              border: Border.all(
+                color: AppColors.borderLight.withValues(alpha: 0.8),
+              ),
             ),
-            child: Icon(icon, size: 24, color: AppColors.textMuted),
+            child: Icon(icon, size: 22, color: AppColors.textMuted),
           ),
           const SizedBox(height: 10),
           Text(
             title,
             style: const TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
             ),

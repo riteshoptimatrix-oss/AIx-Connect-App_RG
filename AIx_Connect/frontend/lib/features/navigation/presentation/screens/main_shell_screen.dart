@@ -190,7 +190,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
         initialAreaFilter: _mapAreaFilter,
         isActive: _currentIndex == 1,
       ),
-      ScanCardPage(isActive: _currentIndex == 2),
+      ScanCardPage(
+        isActive: _currentIndex == 2,
+        onOpenMapTab: () => _navigateToTab(1),
+      ),
       ContactsPage(
         onScanCardTap: () => _navigateToTab(2),
         onOpenMapTab: () => _navigateToTab(1),
@@ -399,30 +402,26 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
         // Mobile layout
         return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: const _BrandLockup(compact: false),
-            bottom: const PreferredSize(
-              preferredSize: Size.fromHeight(3),
-              child: BrandSpectrumBar(height: 3),
-            ),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Tooltip(
-                  message: displayName,
-                  child: InkWell(
-                    onTap: _openProfile,
-                    customBorder: const CircleBorder(),
-                    child: avatarCircle,
-                  ),
-                ),
+          extendBody: true,
+          extendBodyBehindAppBar: true,
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(62),
+            child: _FloatingHeaderBar(
+              brand: const _BrandLockup(compact: false),
+              isEventHubActive: _currentIndex == 5,
+              onEventHubTap: () => _navigateToTab(5),
+              profileTooltip: displayName,
+              onProfileTap: _openProfile,
+              avatar: _UserAvatarBadge(
+                avatarUrl: avatarUrl,
+                initials: initials,
+                size: 38,
               ),
-            ],
+            ),
           ),
           body: BrandBackground(
             child: SafeArea(
-              top: false,
+              top: true,
               child: IndexedStack(
                 index: _currentIndex,
                 children: pages,
@@ -431,6 +430,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           ),
           bottomNavigationBar: AixBottomNavBar(
             currentIndex: _currentIndex,
+            centerIndex: 2,
             onDestinationSelected: _navigateToTab,
             destinations: [
               const AixNavDestination(
@@ -459,15 +459,131 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 label: 'Connections',
                 badgeCount: connectionsAlertCount,
               ),
-              const AixNavDestination(
-                icon: Icons.event_note_outlined,
-                selectedIcon: Icons.event_note_rounded,
-                label: 'EventHub',
-              ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _FloatingHeaderBar extends StatelessWidget {
+  const _FloatingHeaderBar({
+    required this.brand,
+    required this.isEventHubActive,
+    required this.onEventHubTap,
+    required this.profileTooltip,
+    required this.onProfileTap,
+    required this.avatar,
+  });
+
+  final Widget brand;
+  final bool isEventHubActive;
+  final VoidCallback onEventHubTap;
+  final String profileTooltip;
+  final VoidCallback onProfileTap;
+  final Widget avatar;
+
+  static const double _barHeight = 62;
+
+  @override
+  Widget build(BuildContext context) {
+    final topSafeArea = MediaQuery.viewPaddingOf(context).top;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: EdgeInsets.only(top: topSafeArea),
+        child: SizedBox(
+          height: _barHeight,
+          width: double.infinity,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    Expanded(child: brand),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'EventHub',
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: onEventHubTap,
+                          customBorder: const CircleBorder(),
+                          splashColor:
+                              AppColors.indigoPrimary.withValues(alpha: 0.10),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isEventHubActive
+                                  ? AppColors.indigoPrimary
+                                      .withValues(alpha: 0.12)
+                                  : AppColors.surfaceSubtle,
+                              border: Border.all(
+                                color: isEventHubActive
+                                    ? AppColors.indigoPrimary
+                                        .withValues(alpha: 0.35)
+                                    : AppColors.borderLight,
+                              ),
+                            ),
+                            child: Icon(
+                              isEventHubActive
+                                  ? Icons.event_note_rounded
+                                  : Icons.event_note_outlined,
+                              size: 20,
+                              color: isEventHubActive
+                                  ? AppColors.indigoPrimary
+                                  : AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: profileTooltip,
+                      child: InkWell(
+                        onTap: onProfileTap,
+                        customBorder: const CircleBorder(),
+                        child: avatar,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: BrandSpectrumBar(height: 2.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -480,12 +596,12 @@ class _BrandLockup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final logo = Container(
-      width: 34,
-      height: 34,
-      padding: const EdgeInsets.all(4),
+      width: 38,
+      height: 38,
+      padding: const EdgeInsets.all(5),
       decoration: BoxDecoration(
         color: AppColors.surfaceSubtle,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.borderLight),
       ),
       child: Image.asset(

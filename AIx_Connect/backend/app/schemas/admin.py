@@ -90,6 +90,32 @@ class AdminUserStatusUpdateRequest(BaseModel):
     is_active: bool
 
 
+class AdminUserCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    username: Optional[str] = Field(default="", max_length=60)
+    headline: Optional[str] = Field(default="", max_length=160)
+    company: Optional[str] = Field(default="", max_length=160)
+    business_name: Optional[str] = Field(default="", max_length=160)
+    role: Literal["user", "admin"] = "user"
+    user_type: Optional[Literal["explorer", "business_owner"]] = "explorer"
+    is_active: bool = True
+
+
+class AdminUserUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    email: Optional[str] = Field(default=None, min_length=5, max_length=160)
+    username: Optional[str] = Field(default=None, max_length=60)
+    headline: Optional[str] = Field(default=None, max_length=160)
+    company: Optional[str] = Field(default=None, max_length=160)
+    business_name: Optional[str] = Field(default=None, max_length=160)
+    role: Optional[Literal["user", "admin"]] = None
+    user_type: Optional[Literal["explorer", "business_owner"]] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
 class AdminActivityLogItem(BaseModel):
     id: str
     user_id: Optional[str] = None

@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../data/models/admin_models.dart';
 import '../providers/admin_provider.dart';
 
 class AdminCategoriesView extends StatefulWidget {
@@ -80,7 +83,7 @@ class _AdminCategoriesViewState extends State<AdminCategoriesView> {
   Widget build(BuildContext context) {
     final provider = context.watch<AdminProvider>();
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
       children: [
         Row(
           children: [
@@ -114,9 +117,14 @@ class _AdminCategoriesViewState extends State<AdminCategoriesView> {
               child: Material(
                 color: AppColors.surfaceWhite,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: const BorderSide(color: AppColors.borderLight),
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(
+                    color: AppColors.borderLight.withValues(alpha: 0.75),
+                    width: 0.8,
+                  ),
                 ),
+                elevation: 1,
+                shadowColor: AppColors.indigoPrimary.withValues(alpha: 0.12),
                 child: ListTile(
                   title: Text(
                     cat.name,
@@ -185,7 +193,7 @@ class _AdminConnectionsViewState extends State<AdminConnectionsView> {
       return const Center(child: CircularProgressIndicator());
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
       children: [
         Wrap(
           spacing: 10,
@@ -235,8 +243,11 @@ class _AdminConnectionsViewState extends State<AdminConnectionsView> {
               child: ListTile(
                 tileColor: AppColors.surfaceWhite,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.borderLight),
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(
+                    color: AppColors.borderLight.withValues(alpha: 0.75),
+                    width: 0.8,
+                  ),
                 ),
                 leading: const Icon(
                   Icons.trending_up_rounded,
@@ -275,12 +286,180 @@ class _AdminMediaViewState extends State<AdminMediaView> {
     if (mounted) context.read<AdminProvider>().loadMedia(mediaType: _mediaType);
   }
 
+  IconData _mediaIcon(String type) {
+    switch (type.toLowerCase()) {
+      case 'image':
+        return Icons.image_outlined;
+      case 'video':
+        return Icons.videocam_outlined;
+      case 'document':
+        return Icons.description_outlined;
+      default:
+        return Icons.insert_drive_file_outlined;
+    }
+  }
+
+  Future<void> _openMediaUrl(AdminMediaItem m) async {
+    final url = AppConfig.resolveUrl(m.downloadPath);
+    if (url.isEmpty) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open media file URL.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  void _previewMedia(AdminMediaItem m) {
+    final fullUrl = AppConfig.resolveUrl(m.downloadPath);
+    final isImage = m.mediaType.toLowerCase() == 'image' ||
+        m.contentType.toLowerCase().startsWith('image/');
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          m.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (isImage && fullUrl.isNotEmpty)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      color: AppColors.surfaceSubtle,
+                      child: Image.network(
+                        fullUrl,
+                        fit: BoxFit.contain,
+                        loadingBuilder: (_, child, progress) {
+                          if (progress == null) return child;
+                          return const SizedBox(
+                            height: 180,
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        },
+                        errorBuilder: (_, _, _) => const SizedBox(
+                          height: 160,
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.broken_image_outlined,
+                                  size: 40,
+                                  color: AppColors.textMuted,
+                                ),
+                                SizedBox(height: 6),
+                                Text(
+                                  'Preview unavailable',
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    height: 120,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _mediaIcon(m.mediaType),
+                            size: 42,
+                            color: AppColors.indigoPrimary,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            m.filename,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 14),
+                Text(
+                  'Owner: ${m.ownerName.isNotEmpty ? m.ownerName : m.ownerEmail}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                if (m.ownerEmail.isNotEmpty)
+                  Text(
+                    m.ownerEmail,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Chip(label: Text(m.mediaType.toUpperCase())),
+                    Chip(label: Text(m.formattedSize)),
+                    Chip(label: Text(m.visibility)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          if (fullUrl.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: () => _openMediaUrl(m),
+              icon: const Icon(Icons.open_in_new_rounded, size: 17),
+              label: const Text('Open / Download'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AdminProvider>();
     final res = provider.mediaResult;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
       children: [
         Text(
           '${res.totalCount} file(s) • ${res.formattedTotalSize} used in GridFS',
@@ -332,13 +511,23 @@ class _AdminMediaViewState extends State<AdminMediaView> {
             (m) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ListTile(
+                onTap: () => _previewMedia(m),
                 tileColor: AppColors.surfaceWhite,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: const BorderSide(color: AppColors.borderLight),
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(
+                    color: AppColors.borderLight.withValues(alpha: 0.75),
+                    width: 0.8,
+                  ),
                 ),
-                leading: const CircleAvatar(
-                  child: Icon(Icons.insert_drive_file_outlined, size: 20),
+                leading: CircleAvatar(
+                  backgroundColor:
+                      AppColors.indigoPrimary.withValues(alpha: 0.11),
+                  child: Icon(
+                    _mediaIcon(m.mediaType),
+                    size: 20,
+                    color: AppColors.indigoPrimary,
+                  ),
                 ),
                 title: Text(
                   m.title,
@@ -353,13 +542,26 @@ class _AdminMediaViewState extends State<AdminMediaView> {
                     color: AppColors.textSecondary,
                   ),
                 ),
-                trailing: IconButton(
-                  tooltip: 'Delete file',
-                  icon: const Icon(
-                    Icons.delete_outline_rounded,
-                    color: AppColors.error,
-                  ),
-                  onPressed: () => provider.deleteMedia(m.id),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'View uploaded file',
+                      icon: const Icon(
+                        Icons.visibility_outlined,
+                        color: AppColors.indigoPrimary,
+                      ),
+                      onPressed: () => _previewMedia(m),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete file',
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: AppColors.error,
+                      ),
+                      onPressed: () => provider.deleteMedia(m.id),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -421,14 +623,19 @@ class _AdminBroadcastViewState extends State<AdminBroadcastView> {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
       children: [
         Material(
           color: AppColors.surfaceWhite,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: const BorderSide(color: AppColors.borderLight),
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(
+              color: AppColors.borderLight.withValues(alpha: 0.75),
+              width: 0.8,
+            ),
           ),
+          elevation: 1.5,
+          shadowColor: AppColors.indigoPrimary.withValues(alpha: 0.14),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -508,7 +715,7 @@ class _AdminMessagesStatsViewState extends State<AdminMessagesStatsView> {
       return const Center(child: CircularProgressIndicator());
     }
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
       children: [
         Wrap(
           spacing: 10,
@@ -571,12 +778,27 @@ class _MiniStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 160,
-      padding: const EdgeInsets.all(14),
+      width: 164,
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: AppColors.surfaceWhite,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.borderLight),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: AppColors.borderLight.withValues(alpha: 0.75),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.indigoPrimary.withValues(alpha: 0.07),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -18,7 +18,6 @@ class _AdminUsersViewState extends State<AdminUsersView> {
   final _searchCtrl = TextEditingController();
   String _userType = 'all';
   bool? _isActiveFilter;
-  bool _leadfinderOnly = false;
 
   @override
   void initState() {
@@ -41,75 +40,149 @@ class _AdminUsersViewState extends State<AdminUsersView> {
         );
   }
 
-  Future<void> _showAssignUserKeyDialog(AdminUserListItem u) async {
+  Future<void> _showUserFormDialog({AdminUserListItem? existing}) async {
     final provider = context.read<AdminProvider>();
-    final keyCtrl = TextEditingController();
-    bool obscure = true;
-    final hasExisting = u.leadfinderApiKeyMasked.isNotEmpty;
-    bool enabled = hasExisting ? u.hasLeadfinderAccess : true;
+    final isEdit = existing != null;
+
+    final nameCtrl = TextEditingController(text: existing?.fullName ?? '');
+    final emailCtrl = TextEditingController(text: existing?.email ?? '');
+    final usernameCtrl = TextEditingController(text: existing?.username ?? '');
+    final passwordCtrl = TextEditingController();
+    final headlineCtrl = TextEditingController(text: existing?.headline ?? '');
+    final companyCtrl = TextEditingController(text: existing?.company ?? '');
+    final businessCtrl =
+        TextEditingController(text: existing?.businessName ?? '');
+
+    String role = existing?.role == 'admin' ? 'admin' : 'user';
+    String userType = existing?.userType == 'business_owner'
+        ? 'business_owner'
+        : 'explorer';
+    bool isActive = existing?.isActive ?? true;
+    bool obscurePw = true;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(
-            hasExisting
-                ? 'Update Key • ${u.fullName}'
-                : 'Assign API Key • ${u.fullName}',
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                u.email,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              if (hasExisting) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Current Key: ${u.leadfinderApiKeyMasked}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.indigoPrimary,
+          title: Text(isEdit ? 'Edit User' : 'Create New User'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Full Name *',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
                   ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address *',
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: usernameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Username',
+                    prefixIcon: Icon(Icons.alternate_email_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passwordCtrl,
+                  obscureText: obscurePw,
+                  decoration: InputDecoration(
+                    labelText: isEdit
+                        ? 'New Password (optional)'
+                        : 'Password (min 8 chars) *',
+                    prefixIcon: const Icon(Icons.lock_outline_rounded),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscurePw
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () =>
+                          setDialogState(() => obscurePw = !obscurePw),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: headlineCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Headline / Role Title',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: companyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Company',
+                    prefixIcon: Icon(Icons.business_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: businessCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Business Name',
+                    prefixIcon: Icon(Icons.storefront_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: userType,
+                  decoration: const InputDecoration(
+                    labelText: 'User Type',
+                    prefixIcon: Icon(Icons.category_outlined),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'explorer',
+                      child: Text('Explorer'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'business_owner',
+                      child: Text('Business Owner'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => userType = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: role,
+                  decoration: const InputDecoration(
+                    labelText: 'Account Role',
+                    prefixIcon: Icon(Icons.admin_panel_settings_outlined),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'user', child: Text('User')),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => role = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Account Active'),
+                  value: isActive,
+                  onChanged: (v) => setDialogState(() => isActive = v),
                 ),
               ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: keyCtrl,
-                obscureText: obscure,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: hasExisting
-                      ? 'New API Key (leave blank to keep current)'
-                      : 'LeadFinderAgent API Key *',
-                  hintText: 'aix_live_...',
-                  prefixIcon: const Icon(Icons.vpn_key_outlined),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                    ),
-                    onPressed: () => setDialogState(() => obscure = !obscure),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Enable Integration'),
-                value: enabled,
-                onChanged: (v) => setDialogState(() => enabled = v),
-              ),
-            ],
+            ),
           ),
           actions: [
             TextButton(
@@ -118,40 +191,137 @@ class _AdminUsersViewState extends State<AdminUsersView> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Save & Validate'),
+              child: Text(isEdit ? 'Save Changes' : 'Create User'),
             ),
           ],
         ),
       ),
     );
 
-    final rawKey = keyCtrl.text.trim();
-    keyCtrl.dispose();
+    final fullName = nameCtrl.text.trim();
+    final email = emailCtrl.text.trim();
+    final username = usernameCtrl.text.trim();
+    final password = passwordCtrl.text;
+    final headline = headlineCtrl.text.trim();
+    final company = companyCtrl.text.trim();
+    final businessName = businessCtrl.text.trim();
+
+    nameCtrl.dispose();
+    emailCtrl.dispose();
+    usernameCtrl.dispose();
+    passwordCtrl.dispose();
+    headlineCtrl.dispose();
+    companyCtrl.dispose();
+    businessCtrl.dispose();
+
     if (saved != true || !mounted) return;
-    if (rawKey.isEmpty && !hasExisting) {
+
+    if (fullName.length < 2 || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please enter an API key.'),
+          content: Text('Please enter a valid full name and email.'),
           backgroundColor: AppColors.error,
         ),
       );
       return;
     }
 
-    final ok = await provider.saveUserLeadFinderKey(
-      userId: u.id,
-      apiKey: rawKey.isNotEmpty ? rawKey : null,
-      isEnabled: enabled,
-      validateConnection: true,
+    if (!isEdit && password.trim().length < 8) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Password must be at least 8 characters.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (isEdit) {
+      final updated = await provider.updateUser(
+        existing.id,
+        fullName: fullName,
+        email: email,
+        username: username,
+        headline: headline,
+        company: company,
+        businessName: businessName,
+        role: role,
+        userType: userType,
+        isActive: isActive,
+        password: password.trim().isNotEmpty ? password.trim() : null,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            updated != null
+                ? 'Updated ${updated.fullName}.'
+                : (provider.errorMessage ?? 'Could not update user.'),
+          ),
+          backgroundColor:
+              updated != null ? AppColors.success : AppColors.error,
+        ),
+      );
+    } else {
+      final created = await provider.createUser(
+        fullName: fullName,
+        email: email,
+        password: password.trim(),
+        username: username,
+        headline: headline,
+        company: company,
+        businessName: businessName,
+        role: role,
+        userType: userType,
+        isActive: isActive,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            created != null
+                ? 'Created ${created.fullName}.'
+                : (provider.errorMessage ?? 'Could not create user.'),
+          ),
+          backgroundColor:
+              created != null ? AppColors.success : AppColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteUser(AdminUserListItem u) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete User?'),
+        content: Text(
+          'Permanently delete ${u.fullName} (${u.email})? This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
     );
+    if (confirmed != true || !mounted) return;
+
+    final provider = context.read<AdminProvider>();
+    final ok = await provider.deleteUser(u.id);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           ok
-              ? (provider.leadFinderActionMessage ??
-                  'Updated API key for ${u.fullName}.')
-              : (provider.errorMessage ?? 'Could not save API key.'),
+              ? 'Deleted ${u.fullName}.'
+              : (provider.errorMessage ?? 'Could not delete user.'),
         ),
         backgroundColor: ok ? AppColors.success : AppColors.error,
       ),
@@ -161,13 +331,11 @@ class _AdminUsersViewState extends State<AdminUsersView> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AdminProvider>();
-    final visibleUsers = _leadfinderOnly
-        ? provider.users.where((u) => u.hasLeadfinderAccess).toList()
-        : provider.users;
+    final visibleUsers = provider.users;
     return RefreshIndicator(
       onRefresh: () async => _load(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
         children: [
           TextField(
             controller: _searchCtrl,
@@ -213,27 +381,28 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                     },
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: FilterChip(
-                    label: const Text('LeadFinder Access'),
-                    selected: _leadfinderOnly,
-                    onSelected: (v) => setState(() => _leadfinderOnly = v),
-                  ),
-                ),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          Text(
-            _leadfinderOnly
-                ? '${visibleUsers.length} user${visibleUsers.length == 1 ? '' : 's'} with LeadFinder API access'
-                : '${provider.usersTotal} user${provider.usersTotal == 1 ? '' : 's'}',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w600,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${provider.usersTotal} user${provider.usersTotal == 1 ? '' : 's'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _showUserFormDialog(),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                label: const Text('Add User'),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           if (provider.isLoading && provider.users.isEmpty)
@@ -250,9 +419,14 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                 child: Material(
                   color: AppColors.surfaceWhite,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: AppColors.borderLight),
+                    borderRadius: BorderRadius.circular(22),
+                    side: BorderSide(
+                      color: AppColors.borderLight.withValues(alpha: 0.75),
+                      width: 0.8,
+                    ),
                   ),
+                  elevation: 1.5,
+                  shadowColor: AppColors.indigoPrimary.withValues(alpha: 0.14),
                   child: Padding(
                     padding: const EdgeInsets.all(14),
                     child: Column(
@@ -330,95 +504,8 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                             _TinyChip(label: '${u.contactsCount} contacts'),
                             _TinyChip(label: '${u.connectionsCount} connections'),
                             _TinyChip(label: '${u.mediaCount} media'),
-                            if (u.leadfinderLeadsCount > 0)
-                              _TinyChip(
-                                label: '${u.leadfinderLeadsCount} LeadFinder leads',
-                              ),
-                            if (u.role != 'admin') ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: (u.hasLeadfinderAccess
-                                          ? AppColors.success
-                                          : u.leadfinderApiKeyMasked.isNotEmpty
-                                              ? AppColors.warning
-                                              : AppColors.textSecondary)
-                                      .withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      u.hasLeadfinderAccess
-                                          ? Icons.travel_explore_rounded
-                                          : Icons.link_off_rounded,
-                                      size: 13,
-                                      color: u.hasLeadfinderAccess
-                                          ? AppColors.success
-                                          : u.leadfinderApiKeyMasked.isNotEmpty
-                                              ? AppColors.warning
-                                              : AppColors.textSecondary,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      u.hasLeadfinderAccess
-                                          ? 'LeadFinder API Access'
-                                          : u.leadfinderApiKeyMasked.isNotEmpty
-                                              ? 'LeadFinder Disabled'
-                                              : 'No LeadFinder Key',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: u.hasLeadfinderAccess
-                                            ? AppColors.success
-                                            : u.leadfinderApiKeyMasked.isNotEmpty
-                                                ? AppColors.warning
-                                                : AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (u.leadfinderApiKeyMasked.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.indigoPrimary
-                                        .withValues(alpha: 0.10),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.vpn_key_rounded,
-                                        size: 12,
-                                        color: AppColors.indigoPrimary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        u.leadfinderApiKeyMasked,
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontFamily: 'monospace',
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.indigoPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
                           ],
                         ),
-                        if (u.role != 'admin') ...[
                           const SizedBox(height: 10),
                           Wrap(
                             alignment: WrapAlignment.end,
@@ -426,61 +513,16 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                             runSpacing: 8,
                             children: [
                               OutlinedButton.icon(
-                                onPressed: () => _showAssignUserKeyDialog(u),
-                                icon: Icon(
-                                  u.leadfinderApiKeyMasked.isNotEmpty
-                                      ? Icons.edit_outlined
-                                      : Icons.vpn_key_outlined,
+                                onPressed: () =>
+                                    _showUserFormDialog(existing: u),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
                                   size: 16,
                                   color: AppColors.indigoPrimary,
                                 ),
-                                label: Text(
-                                  u.leadfinderApiKeyMasked.isNotEmpty
-                                      ? 'Update Key'
-                                      : 'Assign API Key',
-                                ),
+                                label: const Text('Edit'),
                               ),
-                              if (u.leadfinderApiKeyMasked.isNotEmpty)
-                                OutlinedButton.icon(
-                                  onPressed: () async {
-                                    final targetAccess = !u.hasLeadfinderAccess;
-                                    final ok = await provider
-                                        .toggleUserLeadfinderAccess(
-                                      u.id,
-                                      hasAccess: targetAccess,
-                                    );
-                                    if (!context.mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          ok
-                                              ? (targetAccess
-                                                  ? 'LeadFinder API access enabled for ${u.fullName}.'
-                                                  : 'LeadFinder API access disabled for ${u.fullName}.')
-                                              : (provider.errorMessage ??
-                                                  'Could not update LeadFinder access.'),
-                                        ),
-                                        backgroundColor: ok
-                                            ? AppColors.success
-                                            : AppColors.error,
-                                      ),
-                                    );
-                                  },
-                                  icon: Icon(
-                                    u.hasLeadfinderAccess
-                                        ? Icons.pause_circle_outline_rounded
-                                        : Icons.play_circle_outline_rounded,
-                                    size: 16,
-                                    color: u.hasLeadfinderAccess
-                                        ? AppColors.warning
-                                        : AppColors.success,
-                                  ),
-                                  label: Text(
-                                    u.hasLeadfinderAccess
-                                        ? 'Disable LeadFinder'
-                                        : 'Enable LeadFinder',
-                                  ),
-                                ),
+                              if (u.role != 'admin') ...[
                               OutlinedButton.icon(
                                 onPressed: () async {
                                   final ok = await provider.toggleUserStatus(
@@ -510,9 +552,21 @@ class _AdminUsersViewState extends State<AdminUsersView> {
                                 ),
                                 label: Text(u.isActive ? 'Block' : 'Unblock'),
                               ),
+                              OutlinedButton.icon(
+                                onPressed: () => _confirmDeleteUser(u),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 16,
+                                  color: AppColors.error,
+                                ),
+                                label: const Text(
+                                  'Delete',
+                                  style: TextStyle(color: AppColors.error),
+                                ),
+                              ),
+                              ],
                             ],
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -592,7 +646,7 @@ class _AdminLogsViewState extends State<AdminLogsView> {
     return RefreshIndicator(
       onRefresh: () async => _load(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
         children: [
           Row(
             children: [
@@ -694,9 +748,14 @@ class _LogTile extends StatelessWidget {
       child: Material(
         color: AppColors.surfaceWhite,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: AppColors.borderLight),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: AppColors.borderLight.withValues(alpha: 0.75),
+            width: 0.8,
+          ),
         ),
+        elevation: 1,
+        shadowColor: AppColors.indigoPrimary.withValues(alpha: 0.12),
         child: ListTile(
           leading: CircleAvatar(
             backgroundColor: color.withValues(alpha: 0.14),
@@ -780,7 +839,7 @@ class _AdminContactsViewState extends State<AdminContactsView> {
     return RefreshIndicator(
       onRefresh: () async => _load(),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
         children: [
           Wrap(
             spacing: 8,

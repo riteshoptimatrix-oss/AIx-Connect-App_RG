@@ -40,9 +40,11 @@ from app.schemas.admin import (
     AdminRecentUserItem,
     AdminSystemHealthResponse,
     AdminTopSearchItem,
+    AdminUserCreateRequest,
     AdminUserDetailResponse,
     AdminUserListItem,
     AdminUsersListResponse,
+    AdminUserUpdateRequest,
 )
 from app.models.contact import LEAD_SOURCE_LEADFINDER
 from app.schemas.auth import UserResponse
@@ -371,6 +373,268 @@ class AdminService:
             media_bytes=media_bytes,
             logs_count=logs_count,
             recent_logs=[serialize_activity_log(l) for l in recent_log_docs],
+        )
+
+    async def create_user(
+        self,
+        *,
+        payload: AdminUserCreateRequest,
+        admin: UserResponse,
+    ) -> AdminUserListItem:
+        email = payload.email.strip().lower()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter a valid email address.",
+            )
+        if await self.users.find_one({"email": email}) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A user with this email already exists.",
+            )
+
+        username = (payload.username or "").strip().lower()
+        if username:
+            if await self.users.find_one({"username": username}) is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Username is already taken.",
+                )
+        else:
+            base = re.sub(r"[^a-z0-9.]+", "", email.split("@")[0]) or "user"
+            username = base
+            suffix = 1
+            while await self.users.find_one({"username": username}) is not None:
+                username = f"{base}{suffix}"
+                suffix += 1
+
+        now = datetime.now(timezone.utc)
+        business_name = (payload.business_name or "").strip()
+        company = (payload.company or "").strip()
+        doc: Dict[str, Any] = {
+            "full_name": payload.full_name.strip(),
+            "email": email,
+            "username": username,
+            "password_hash": hash_password(payload.password),
+            "headline": (payload.headline or "").strip(),
+            "company": company,
+            "role": payload.role,
+            "user_type": payload.user_type,
+            "is_active": payload.is_active,
+            "business_profile_completed": bool(business_name),
+            "business_profile": {"business_name": business_name} if business_name else {},
+            "created_at": now,
+            "updated_at": now,
+        }
+        result = await self.users.insert_one(doc)
+        created_id = str(result.inserted_id)
+
+        await log_activity(
+            self.db,
+            action="ADMIN_USER_CREATED",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=f"Created user {email} ({payload.role}).",
+            metadata={"target_user_id": created_id},
+        )
+        return AdminUserListItem(
+            id=created_id,
+            full_name=doc["full_name"],
+            email=email,
+            username=username,
+            headline=doc["headline"],
+            company=company,
+            role=payload.role,
+            user_type=payload.user_type,
+            business_profile_completed=doc["business_profile_completed"],
+            business_name=business_name,
+            is_active=payload.is_active,
+            created_at=now,
+        )
+
+    async def update_user(
+        self,
+        *,
+        target_user_id: str,
+        payload: AdminUserUpdateRequest,
+        admin: UserResponse,
+    ) -> AdminUserListItem:
+        oid = self._oid(target_user_id, "user ID")
+        existing = await self.users.find_one({"_id": oid})
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+
+        updates: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
+
+        if payload.full_name is not None:
+            updates["full_name"] = payload.full_name.strip()
+
+        if payload.email is not None:
+            email = payload.email.strip().lower()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter a valid email address.",
+                )
+            dup = await self.users.find_one({"email": email, "_id": {"$ne": oid}})
+            if dup is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Another user already uses this email.",
+                )
+            updates["email"] = email
+
+        if payload.username is not None:
+            username = payload.username.strip().lower()
+            if username:
+                dup = await self.users.find_one({"username": username, "_id": {"$ne": oid}})
+                if dup is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Username is already taken.",
+                    )
+            updates["username"] = username
+
+        if payload.headline is not None:
+            updates["headline"] = payload.headline.strip()
+
+        if payload.company is not None:
+            updates["company"] = payload.company.strip()
+
+        if payload.business_name is not None:
+            bp = (
+                dict(existing.get("business_profile"))
+                if isinstance(existing.get("business_profile"), dict)
+                else {}
+            )
+            bname = payload.business_name.strip()
+            bp["business_name"] = bname
+            updates["business_profile"] = bp
+            if bname:
+                updates["business_profile_completed"] = True
+
+        if payload.role is not None:
+            if target_user_id == admin.id and payload.role != ROLE_ADMIN:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Admin cannot remove their own admin role.",
+                )
+            updates["role"] = payload.role
+
+        if payload.user_type is not None:
+            updates["user_type"] = payload.user_type
+
+        if payload.is_active is not None:
+            if target_user_id == admin.id and not payload.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Admin cannot deactivate their own account.",
+                )
+            updates["is_active"] = payload.is_active
+
+        if payload.password is not None and payload.password.strip():
+            updates["password_hash"] = hash_password(payload.password.strip())
+
+        updated = await self.users.find_one_and_update(
+            {"_id": oid},
+            {"$set": updates},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+
+        await log_activity(
+            self.db,
+            action="ADMIN_USER_UPDATED",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=f"Updated user {updated.get('email')}.",
+            metadata={"target_user_id": target_user_id},
+        )
+        uid = str(updated["_id"])
+        contacts_count = await self.contacts.count_documents({"user_id": uid})
+        connections_count = await self.connections.count_documents(
+            {"$or": [{"user_one_id": uid}, {"user_two_id": uid}]}
+        )
+        media_count = await self.company_media.count_documents({"owner_user_id": uid})
+        lf_count = await self.contacts.count_documents(
+            {"user_id": uid, "lead_source": LEAD_SOURCE_LEADFINDER}
+        )
+        lf_cfg = await self.db["user_leadfinder_configs"].find_one({"user_id": uid})
+        has_key = bool(lf_cfg and lf_cfg.get("api_key_encrypted"))
+        lf_enabled = bool(lf_cfg and lf_cfg.get("is_enabled", False))
+        is_user_active = bool(updated.get("is_active", True))
+        bp = updated.get("business_profile") if isinstance(updated.get("business_profile"), dict) else {}
+
+        return AdminUserListItem(
+            id=uid,
+            full_name=str(updated.get("full_name") or ""),
+            email=str(updated.get("email") or ""),
+            username=str(updated.get("username") or ""),
+            headline=str(updated.get("headline") or ""),
+            company=str(updated.get("company") or ""),
+            role=str(updated.get("role") or "user"),
+            user_type=updated.get("user_type"),
+            business_profile_completed=bool(
+                updated.get("business_profile_completed", False)
+            ),
+            business_name=str(bp.get("business_name") or ""),
+            is_active=is_user_active,
+            contacts_count=contacts_count,
+            connections_count=connections_count,
+            media_count=media_count,
+            has_leadfinder_access=bool(has_key and lf_enabled and is_user_active),
+            leadfinder_leads_count=lf_count,
+            leadfinder_api_key_masked=str(lf_cfg.get("api_key_masked") or "") if lf_cfg else "",
+            leadfinder_connection_status=str(lf_cfg.get("connection_status") or "not_configured") if has_key else "not_configured",
+            created_at=updated["created_at"],
+        )
+
+    async def delete_user(
+        self,
+        *,
+        target_user_id: str,
+        admin: UserResponse,
+    ) -> None:
+        if target_user_id == admin.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Admin cannot delete their own account.",
+            )
+        oid = self._oid(target_user_id, "user ID")
+        existing = await self.users.find_one({"_id": oid})
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+
+        await self.users.delete_one({"_id": oid})
+        await self.db["user_leadfinder_configs"].delete_many({"user_id": target_user_id})
+        await self.db["user_easyadserver_configs"].delete_many({"user_id": target_user_id})
+
+        await log_activity(
+            self.db,
+            action="ADMIN_USER_DELETED",
+            module="admin",
+            status="success",
+            user_id=admin.id,
+            user_email=str(admin.email),
+            user_name=admin.full_name,
+            detail=f"Deleted user {existing.get('email')}.",
+            metadata={"target_user_id": target_user_id},
         )
 
     async def update_user_status(
