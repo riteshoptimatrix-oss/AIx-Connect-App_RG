@@ -3,16 +3,28 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../data/models/scan_card_models.dart';
 import '../../data/repositories/scan_card_repository.dart';
+import '../../services/on_device_card_ocr_service.dart';
+
+typedef OnDeviceOcrRunner = Future<ScanCardExtractResult?> Function({
+  required Uint8List frontBytes,
+  Uint8List? backBytes,
+});
 
 class ScanCardProvider extends ChangeNotifier {
-  ScanCardProvider({required this.repository});
+  ScanCardProvider({
+    required this.repository,
+    this.onDeviceOcrRunner,
+  });
 
   final ScanCardRepository repository;
+  final OnDeviceOcrRunner? onDeviceOcrRunner;
 
   Uint8List? _frontBytes;
   String? _frontFilename;
+  bool _frontAlreadyCropped = false;
   Uint8List? _backBytes;
   String? _backFilename;
+  bool _backAlreadyCropped = false;
 
   bool _isScanning = false;
   bool _isSaving = false;
@@ -44,16 +56,26 @@ class ScanCardProvider extends ChangeNotifier {
   ScanCardExtractResult? get extractedResult => _extractedResult;
   SavedScannedContact? get savedContact => _savedContact;
 
-  void setFrontImage(Uint8List bytes, String filename) {
+  void setFrontImage(
+    Uint8List bytes,
+    String filename, {
+    bool wasCropped = false,
+  }) {
     _frontBytes = bytes;
     _frontFilename = filename;
+    _frontAlreadyCropped = wasCropped;
     _ocrError = null;
     notifyListeners();
   }
 
-  void setBackImage(Uint8List bytes, String filename) {
+  void setBackImage(
+    Uint8List bytes,
+    String filename, {
+    bool wasCropped = false,
+  }) {
     _backBytes = bytes;
     _backFilename = filename;
+    _backAlreadyCropped = wasCropped;
     _ocrError = null;
     notifyListeners();
   }
@@ -61,6 +83,7 @@ class ScanCardProvider extends ChangeNotifier {
   void removeFrontImage() {
     _frontBytes = null;
     _frontFilename = null;
+    _frontAlreadyCropped = false;
     _ocrError = null;
     notifyListeners();
   }
@@ -68,6 +91,7 @@ class ScanCardProvider extends ChangeNotifier {
   void removeBackImage() {
     _backBytes = null;
     _backFilename = null;
+    _backAlreadyCropped = false;
     _ocrError = null;
     notifyListeners();
   }
@@ -82,8 +106,10 @@ class ScanCardProvider extends ChangeNotifier {
   void resetAll() {
     _frontBytes = null;
     _frontFilename = null;
+    _frontAlreadyCropped = false;
     _backBytes = null;
     _backFilename = null;
+    _backAlreadyCropped = false;
     _isScanning = false;
     _isSaving = false;
     _ocrError = null;
@@ -110,12 +136,27 @@ class ScanCardProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final result = await repository.scanCard(
+      ScanCardExtractResult? result;
+      if (onDeviceOcrRunner != null) {
+        result = await onDeviceOcrRunner!(
+          frontBytes: _frontBytes!,
+          backBytes: _backBytes,
+        );
+      } else if (OnDeviceCardOcrService.instance.isSupported) {
+        result = await OnDeviceCardOcrService.instance.extractCard(
+          frontBytes: _frontBytes!,
+          backBytes: _backBytes,
+        );
+      }
+
+      result ??= await repository.scanCard(
         frontBytes: _frontBytes!,
         frontFilename: _frontFilename!,
         backBytes: _backBytes,
         backFilename: _backFilename,
         autoCrop: autoCrop,
+        frontAlreadyCropped: _frontAlreadyCropped,
+        backAlreadyCropped: _backAlreadyCropped,
       );
       _extractedResult = result;
       _savedContact = null;

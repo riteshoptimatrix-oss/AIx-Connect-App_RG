@@ -34,6 +34,7 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _currentIndex;
+  int _scanLaunchToken = 0;
   String? _mapAreaFilter;
   StreamSubscription<Uri>? _linkSub;
 
@@ -112,6 +113,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void _navigateToTab(int index) {
     if (index < 0 || index > 5) return;
     setState(() {
+      if (index == 2) {
+        _scanLaunchToken++;
+      }
       _currentIndex = index;
     });
   }
@@ -192,6 +196,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       ),
       ScanCardPage(
         isActive: _currentIndex == 2,
+        scanLaunchToken: _scanLaunchToken,
         onOpenMapTab: () => _navigateToTab(1),
       ),
       ContactsPage(

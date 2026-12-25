@@ -9,6 +9,14 @@ from app.schemas.scan_card import ScanCardExtractResponse
 from app.services.location_service import extract_plot_and_area
 
 logger = logging.getLogger("aix_connect.ai_parser")
+_shared_client: Optional[httpx.AsyncClient] = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        _shared_client = httpx.AsyncClient(timeout=1.5)
+    return _shared_client
 
 CARD_PARSER_PROMPT_TEMPLATE = """You are an expert Business Card Information Extraction AI.
 Analyze the following raw OCR text extracted from the front and (optional) back of a business/visiting card and return a single valid JSON object.
@@ -55,74 +63,69 @@ async def parse_with_gemini_api(
         back_text=back_text,
     )
 
-    candidate_models = [settings.GEMINI_MODEL]
-    for fallback_model in ("gemini-3.1-flash-lite-preview",):
-        if fallback_model not in candidate_models:
-            candidate_models.append(fallback_model)
+    model_name = settings.GEMINI_MODEL
+    client = _get_http_client()
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model_name}:generateContent?key={api_key}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 256,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        for model_name in candidate_models:
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{model_name}:generateContent?key={api_key}"
-            )
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.1,
-                    "responseMimeType": "application/json",
-                },
-            }
+    try:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
 
-            try:
-                resp = await client.post(url, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return None
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        if not parts:
+            return None
+        raw_json = parts[0].get("text", "").strip()
+        parsed = json.loads(raw_json)
+        if not isinstance(parsed, dict):
+            return None
 
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    continue
-                parts = (candidates[0].get("content") or {}).get("parts") or []
-                if not parts:
-                    continue
-                raw_json = parts[0].get("text", "").strip()
-                parsed = json.loads(raw_json)
-                if not isinstance(parsed, dict):
-                    continue
+        phones = parsed.get("phone_numbers") or []
+        if not isinstance(phones, list):
+            phones = []
 
-                phones = parsed.get("phone_numbers") or []
-                if not isinstance(phones, list):
-                    phones = []
+        resolved_company = str(parsed.get("company") or "").strip()
+        resolved_full_name = (
+            str(parsed.get("full_name") or "").strip() or resolved_company
+        )
 
-                resolved_company = str(parsed.get("company") or "").strip()
-                resolved_full_name = (
-                    str(parsed.get("full_name") or "").strip() or resolved_company
-                )
+        resolved_address = str(parsed.get("address") or "").strip()
+        extracted_area, extracted_plot = extract_plot_and_area(
+            address=resolved_address
+        )
 
-                resolved_address = str(parsed.get("address") or "").strip()
-                extracted_area, extracted_plot = extract_plot_and_area(
-                    address=resolved_address
-                )
-
-                return ScanCardExtractResponse(
-                    full_name=resolved_full_name,
-                    company=resolved_company,
-                    designation=str(parsed.get("designation") or "").strip(),
-                    phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
-                    email=str(parsed.get("email") or "").strip().lower(),
-                    website=str(parsed.get("website") or "").strip(),
-                    address=resolved_address,
-                    other_info=str(parsed.get("other_info") or "").strip(),
-                    area=extracted_area,
-                    plot_no=extracted_plot,
-                    raw_front_text="\n".join(front_lines),
-                    raw_back_text="\n".join(back_lines),
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Gemini model '%s' unavailable (%s), trying next fallback...",
-                    model_name,
-                    exc,
-                )
-
-    return None
+        return ScanCardExtractResponse(
+            full_name=resolved_full_name,
+            company=resolved_company,
+            designation=str(parsed.get("designation") or "").strip(),
+            phone_numbers=[str(p).strip() for p in phones if str(p).strip()],
+            email=str(parsed.get("email") or "").strip().lower(),
+            website=str(parsed.get("website") or "").strip(),
+            address=resolved_address,
+            other_info=str(parsed.get("other_info") or "").strip(),
+            area=extracted_area,
+            plot_no=extracted_plot,
+            raw_front_text="\n".join(front_lines),
+            raw_back_text="\n".join(back_lines),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Gemini fast-path unavailable (%s), falling back to local parser...",
+            exc,
+        )
+        return None

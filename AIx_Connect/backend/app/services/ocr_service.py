@@ -181,12 +181,21 @@ _ocr_engine: Any = None
 
 
 def _get_ocr_engine() -> Any:
-    """Lazy-initialize the RapidOCR engine once per process."""
+    """Lazy-initialize the tuned RapidOCR engine once per process."""
     global _ocr_engine
     if _ocr_engine is None:
         from rapidocr_onnxruntime import RapidOCR
 
-        _ocr_engine = RapidOCR()
+        _ocr_engine = RapidOCR(
+            det_model_path=None,
+            rec_model_path=None,
+            cls_model_path=None,
+            use_angle_cls=False,
+            det_limit_type="max",
+            det_limit_side_len=736,
+            det_use_dilation=False,
+            rec_batch_num=16,
+        )
     return _ocr_engine
 
 
@@ -238,8 +247,37 @@ async def validate_and_read_image(upload: UploadFile, field_name: str) -> Tuple[
     return raw_bytes, safe_ext
 
 
+def _run_ocr_on_array(image_bgr: Any) -> List[str]:
+    """Run RapidOCR directly on an in-memory OpenCV BGR numpy array."""
+    if image_bgr is None:
+        return []
+    engine = _get_ocr_engine()
+    result, _ = engine(image_bgr, use_cls=False)
+    if not result:
+        return []
+
+    lines: List[str] = []
+    for item in result:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            text = str(item[1]).strip()
+            if text:
+                lines.append(text)
+    return lines
+
+
 def _run_ocr_on_bytes(raw_bytes: bytes, ext: str) -> List[str]:
-    """Write bytes to a safe temp file, run RapidOCR, and clean up."""
+    """Decode bytes in memory (with temp-file fallback) and run RapidOCR."""
+    try:
+        import cv2
+        import numpy as np
+
+        np_arr = np.frombuffer(raw_bytes, np.uint8)
+        decoded = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+        if decoded is not None:
+            return _run_ocr_on_array(decoded)
+    except Exception:
+        pass
+
     temp_path: Optional[str] = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -247,7 +285,7 @@ def _run_ocr_on_bytes(raw_bytes: bytes, ext: str) -> List[str]:
             temp_path = tmp.name
 
         engine = _get_ocr_engine()
-        result, _ = engine(temp_path)
+        result, _ = engine(temp_path, use_cls=False)
         if not result:
             return []
 
@@ -423,17 +461,27 @@ def parse_business_card_lines(
 
 
 async def extract_card_information(
-    front_bytes: bytes,
-    front_ext: str,
+    front_bytes: bytes = b"",
+    front_ext: str = ".jpg",
     back_bytes: Optional[bytes] = None,
     back_ext: Optional[str] = None,
+    front_array: Any = None,
+    back_array: Any = None,
 ) -> ScanCardExtractResponse:
-    """Run OCR on front and optional back card images asynchronously."""
+    """Run OCR on front and optional back card images concurrently."""
     try:
-        front_lines = await asyncio.to_thread(_run_ocr_on_bytes, front_bytes, front_ext)
-        back_lines: List[str] = []
-        if back_bytes is not None and back_ext is not None:
-            back_lines = await asyncio.to_thread(_run_ocr_on_bytes, back_bytes, back_ext)
+        if front_array is not None:
+            tasks = [asyncio.to_thread(_run_ocr_on_array, front_array)]
+            if back_array is not None:
+                tasks.append(asyncio.to_thread(_run_ocr_on_array, back_array))
+        else:
+            tasks = [asyncio.to_thread(_run_ocr_on_bytes, front_bytes, front_ext)]
+            if back_bytes is not None and back_ext is not None:
+                tasks.append(asyncio.to_thread(_run_ocr_on_bytes, back_bytes, back_ext))
+
+        ocr_results = await asyncio.gather(*tasks)
+        front_lines = ocr_results[0]
+        back_lines: List[str] = ocr_results[1] if len(ocr_results) > 1 else []
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

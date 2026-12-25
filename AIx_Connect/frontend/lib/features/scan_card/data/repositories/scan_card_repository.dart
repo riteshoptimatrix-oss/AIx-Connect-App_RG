@@ -27,6 +27,8 @@ class ScanCardRepository {
     Uint8List? backBytes,
     String? backFilename,
     bool autoCrop = false,
+    bool frontAlreadyCropped = false,
+    bool backAlreadyCropped = false,
   }) async {
     final files = <String, MultipartFileData>{
       'front_image': MultipartFileData(
@@ -47,7 +49,11 @@ class ScanCardRepository {
     final json = await apiClient.postMultipart(
       '/scan-card',
       files: files,
-      fields: {'auto_crop': autoCrop ? 'true' : 'false'},
+      fields: {
+        'auto_crop': autoCrop ? 'true' : 'false',
+        'front_already_cropped': frontAlreadyCropped ? 'true' : 'false',
+        'back_already_cropped': backAlreadyCropped ? 'true' : 'false',
+      },
       requiresAuth: true,
     );
     return ScanCardExtractResult.fromJson(json);

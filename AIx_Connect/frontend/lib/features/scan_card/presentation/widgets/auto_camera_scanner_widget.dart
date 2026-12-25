@@ -20,14 +20,20 @@ class AutoCameraScannerWidget extends StatefulWidget {
     required this.onCardCaptured,
     required this.onManualGalleryTap,
     required this.onCameraUnavailable,
+    this.processingLabel = 'Detecting & cropping card...',
   });
 
   final bool isActive;
   final bool isProcessingOcr;
   final String sideLabel;
-  final Future<void> Function(Uint8List bytes, String filename) onCardCaptured;
+  final Future<void> Function(
+    Uint8List bytes,
+    String filename,
+    bool wasCropped,
+  ) onCardCaptured;
   final VoidCallback onManualGalleryTap;
   final VoidCallback onCameraUnavailable;
+  final String processingLabel;
 
   @override
   State<AutoCameraScannerWidget> createState() =>
@@ -48,10 +54,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
   bool _isAnalyzingFrame = false;
   bool _isCapturing = false;
   bool _autoDetectEnabled = true;
-  bool _receivedStreamFrame = false;
-  Timer? _fallbackStreamCheckTimer;
-  Timer? _fallbackAutoCaptureTimer;
-  DateTime? _fallbackStartedAt;
+  bool _flashOn = false;
   String? _permissionError;
   DateTime _lastAnalyzedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -59,7 +62,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
   CardCorners? _detectedCorners;
   int _stableCount = 0;
   double _autoDetectProgress = 0.0;
-  int _remainingSeconds = 2;
+  int _remainingSeconds = 1;
 
   @override
   void initState() {
@@ -100,11 +103,12 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     setState(() {
       _isInitializing = true;
       _permissionError = null;
+      _flashOn = false;
     });
 
     try {
       final cameras =
-          await availableCameras().timeout(const Duration(seconds: 3));
+          await availableCameras().timeout(const Duration(seconds: 4));
       if (!mounted || _isDisposed) return;
 
       if (cameras.isEmpty) {
@@ -117,11 +121,15 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         orElse: () => cameras.first,
       );
 
+      final imageFormat = defaultTargetPlatform == TargetPlatform.iOS
+          ? ImageFormatGroup.bgra8888
+          : ImageFormatGroup.yuv420;
+
       final controller = CameraController(
         backCamera,
         ResolutionPreset.high,
         enableAudio: false,
-        imageFormatGroup: ImageFormatGroup.yuv420,
+        imageFormatGroup: imageFormat,
       );
 
       await controller.initialize();
@@ -147,7 +155,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         setState(() {
           _isInitializing = false;
           _permissionError =
-              'Camera permission is required for automatic card scanning.';
+              'Camera permission is required to scan business cards. You can grant access or pick an image from Gallery.';
         });
       } else {
         widget.onCameraUnavailable();
@@ -167,84 +175,13 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       return;
     }
 
-    _receivedStreamFrame = false;
-    _cancelFallbackTimers();
-
     try {
       await controller.startImageStream((CameraImage image) {
-        _receivedStreamFrame = true;
-        _fallbackAutoCaptureTimer?.cancel();
         _processCameraFrame(image);
       });
     } catch (_) {
-      // Some platforms/webcams may not support startImageStream; fallback timer handles 2s auto-detect.
+      // Some platforms/webcams may not support startImageStream; manual capture remains active.
     }
-
-    if (_autoDetectEnabled) {
-      _fallbackStreamCheckTimer = Timer(const Duration(milliseconds: 350), () {
-        if (!mounted ||
-            _isDisposed ||
-            _receivedStreamFrame ||
-            !_autoDetectEnabled ||
-            _isCapturing ||
-            widget.isProcessingOcr) {
-          return;
-        }
-        _startFallbackAutoCaptureTimer();
-      });
-    }
-  }
-
-  void _startFallbackAutoCaptureTimer() {
-    _fallbackAutoCaptureTimer?.cancel();
-    _fallbackStartedAt = DateTime.now();
-    setState(() {
-      _detectionStatus = CardDetectionStatus.stabilizing;
-      _autoDetectProgress = 0.0;
-      _remainingSeconds = 1;
-    });
-
-    _fallbackAutoCaptureTimer = Timer.periodic(
-      const Duration(milliseconds: 60),
-      (timer) {
-        if (!mounted ||
-            _isDisposed ||
-            !_autoDetectEnabled ||
-            _isCapturing ||
-            widget.isProcessingOcr) {
-          timer.cancel();
-          return;
-        }
-        final elapsedMs =
-            DateTime.now().difference(_fallbackStartedAt!).inMilliseconds;
-        final progress = (elapsedMs / 650).clamp(0.0, 1.0);
-        final remaining = ((650 - elapsedMs) / 1000).ceil().clamp(0, 1);
-
-        if (elapsedMs >= 650) {
-          timer.cancel();
-          setState(() {
-            _detectionStatus = CardDetectionStatus.readyToCapture;
-            _autoDetectProgress = 1.0;
-            _remainingSeconds = 0;
-          });
-          _captureAndSubmit(autoTriggered: true);
-        } else {
-          setState(() {
-            _detectionStatus = CardDetectionStatus.stabilizing;
-            _autoDetectProgress = progress;
-            _remainingSeconds = remaining;
-          });
-        }
-      },
-    );
-  }
-
-  void _cancelFallbackTimers() {
-    _fallbackStreamCheckTimer?.cancel();
-    _fallbackStreamCheckTimer = null;
-    _fallbackAutoCaptureTimer?.cancel();
-    _fallbackAutoCaptureTimer = null;
-    _fallbackStartedAt = null;
   }
 
   void _toggleAutoDetect() {
@@ -255,12 +192,65 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       _detectedCorners = null;
       _stableCount = 0;
       _autoDetectProgress = 0.0;
-      _remainingSeconds = 2;
+      _remainingSeconds = 1;
     });
-    _cancelFallbackTimers();
-    if (_autoDetectEnabled && !_receivedStreamFrame && _controller != null) {
-      _startFallbackAutoCaptureTimer();
+  }
+
+  Future<void> _toggleFlash() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    final nextFlash = !_flashOn;
+    try {
+      await controller.setFlashMode(
+        nextFlash ? FlashMode.torch : FlashMode.off,
+      );
+      if (mounted) {
+        setState(() => _flashOn = nextFlash);
+      }
+    } catch (_) {
+      // Some devices/cameras do not support torch mode
     }
+  }
+
+  /// Extracts a contiguous 1-byte-per-pixel luma buffer from Android (YUV420/NV21)
+  /// or iOS (BGRA8888), accounting for row stride padding.
+  FrameAnalysisInput? _buildFrameInput(CameraImage image) {
+    if (image.planes.isEmpty) return null;
+    final plane = image.planes.first;
+    final width = image.width;
+    final height = image.height;
+    if (width <= 0 || height <= 0) return null;
+
+    if (image.format.group == ImageFormatGroup.bgra8888) {
+      final bytes = plane.bytes;
+      final stride = plane.bytesPerRow;
+      if (bytes.length < stride * (height - 1) + width * 4) return null;
+      final luma = Uint8List(width * height);
+      for (int y = 0; y < height; y++) {
+        final rowOffset = y * stride;
+        final dstOffset = y * width;
+        for (int x = 0; x < width; x++) {
+          final px = rowOffset + x * 4;
+          final b = bytes[px];
+          final g = bytes[px + 1];
+          final r = bytes[px + 2];
+          luma[dstOffset + x] = ((299 * r + 587 * g + 114 * b) ~/ 1000);
+        }
+      }
+      return FrameAnalysisInput(
+        lumaBytes: luma,
+        width: width,
+        height: height,
+        bytesPerRow: width,
+      );
+    }
+
+    return FrameAnalysisInput(
+      lumaBytes: Uint8List.fromList(plane.bytes),
+      width: width,
+      height: height,
+      bytesPerRow: plane.bytesPerRow,
+    );
   }
 
   Future<void> _processCameraFrame(CameraImage image) async {
@@ -279,19 +269,12 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     }
     _lastAnalyzedAt = now;
 
-    if (image.planes.isEmpty) return;
+    final input = _buildFrameInput(image);
+    if (input == null) return;
     _isAnalyzingFrame = true;
 
     try {
-      final luma = Uint8List.fromList(image.planes.first.bytes);
-      final result = await compute(
-        analyzeLumaFrame,
-        FrameAnalysisInput(
-          lumaBytes: luma,
-          width: image.width,
-          height: image.height,
-        ),
-      );
+      final result = await compute(analyzeLumaFrame, input);
 
       if (!mounted ||
           _isDisposed ||
@@ -329,16 +312,19 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       return;
     }
 
-    _isCapturing = true;
+    setState(() {
+      _isCapturing = true;
+    });
+
     try {
       if (controller.value.isStreamingImages) {
         await controller.stopImageStream();
       }
       final XFile picture = await controller.takePicture();
       final rawBytes = await picture.readAsBytes();
-      final processed = cropAndNormalizeCardImage(
-        rawBytes: rawBytes,
-        detectedCorners: autoTriggered ? _detectedCorners : null,
+      final processed = await processCardImageAsync(
+        rawBytes,
+        hintCorners: autoTriggered ? _detectedCorners : null,
       );
 
       if (!processed.isValid) {
@@ -353,13 +339,17 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
           );
         }
         _stabilityTracker.reset();
-        await _startFrameStream(controller);
+        if (mounted && !_isDisposed) {
+          setState(() => _isCapturing = false);
+          await _startFrameStream(controller);
+        }
         return;
       }
 
       await widget.onCardCaptured(
         processed.bytes,
         '${widget.sideLabel.toLowerCase().replaceAll(' ', '_')}.jpg',
+        processed.wasCropped,
       );
     } catch (_) {
       if (mounted) {
@@ -371,20 +361,21 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         );
       }
     } finally {
-      _isCapturing = false;
       _stabilityTracker.reset();
-      if (mounted &&
-          !_isDisposed &&
-          widget.isActive &&
-          !widget.isProcessingOcr &&
-          _controller != null) {
-        await _startFrameStream(_controller!);
+      if (mounted && !_isDisposed) {
+        setState(() {
+          _isCapturing = false;
+        });
+        if (widget.isActive &&
+            !widget.isProcessingOcr &&
+            _controller != null) {
+          await _startFrameStream(_controller!);
+        }
       }
     }
   }
 
   Future<void> _disposeCamera() async {
-    _cancelFallbackTimers();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -417,6 +408,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         onCardCaptured: widget.onCardCaptured,
         onManualGalleryTap: widget.onManualGalleryTap,
         onCameraUnavailable: widget.onCameraUnavailable,
+        processingLabel: widget.processingLabel,
       );
     }
 
@@ -432,7 +424,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
           children: [
             const Icon(
               Icons.no_photography_outlined,
-              size: 40,
+              size: 42,
               color: AppColors.magentaRose,
             ),
             const SizedBox(height: 12),
@@ -445,7 +437,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                 color: AppColors.textPrimary,
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             Wrap(
               spacing: 10,
               runSpacing: 10,
@@ -454,16 +446,20 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                 ElevatedButton.icon(
                   onPressed: _initializeCamera,
                   style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
                   ),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: const Text('Grant Camera Access'),
                 ),
                 OutlinedButton.icon(
                   onPressed: widget.onManualGalleryTap,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                  ),
                   icon: const Icon(Icons.photo_library_outlined, size: 18),
-                  label: const Text('Upload from Gallery'),
+                  label: const Text('Gallery'),
                 ),
               ],
             ),
@@ -472,30 +468,44 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       );
     }
 
-    if (_isInitializing || _controller == null || !_controller!.value.isInitialized) {
+    if (_isInitializing ||
+        _controller == null ||
+        !_controller!.value.isInitialized) {
       return Container(
-        height: 320,
+        height: 360,
         decoration: BoxDecoration(
           color: Colors.black87,
           borderRadius: BorderRadius.circular(22),
         ),
-        child: const Center(
+        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircularProgressIndicator(
+              const CircularProgressIndicator(
                 valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
               ),
-              SizedBox(height: 12),
-              Text(
-                'Starting automatic card camera...',
+              const SizedBox(height: 12),
+              const Text(
+                'Starting card camera...',
                 style: TextStyle(color: Colors.white, fontSize: 13.5),
+              ),
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: widget.onManualGalleryTap,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
+                ),
+                icon: const Icon(Icons.photo_library_outlined, size: 18),
+                label: const Text('Pick from Gallery'),
               ),
             ],
           ),
         ),
       );
     }
+
+    final isBusy = widget.isProcessingOcr || _isCapturing;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
@@ -515,42 +525,72 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                     status: _detectionStatus,
                     stableCount: _stableCount,
                     stabilityThreshold: _stabilityTracker.stabilityThreshold,
-                    isProcessing: widget.isProcessingOcr || _isCapturing,
+                    isProcessing: isBusy,
                     sideLabel: widget.sideLabel,
                     detectedCorners: _detectedCorners,
                     autoDetectEnabled: _autoDetectEnabled,
                     autoDetectProgress: _autoDetectProgress,
                     remainingSeconds: _remainingSeconds,
+                    processingLabel: widget.processingLabel,
+                  ),
+                  Positioned(
+                    bottom: 12,
+                    right: 12,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      shape: const CircleBorder(),
+                      child: IconButton(
+                        tooltip: _flashOn ? 'Turn Flash Off' : 'Turn Flash On',
+                        onPressed: isBusy ? null : _toggleFlash,
+                        icon: Icon(
+                          _flashOn
+                              ? Icons.flash_on_rounded
+                              : Icons.flash_off_rounded,
+                          color: _flashOn ? AppColors.amberGold : Colors.white,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
             Container(
               color: const Color(0xFF121626),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
                 children: [
                   OutlinedButton.icon(
-                    onPressed: widget.isProcessingOcr
-                        ? null
-                        : widget.onManualGalleryTap,
+                    onPressed: isBusy ? null : widget.onManualGalleryTap,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.35),
+                        color: Colors.white.withValues(alpha: 0.42),
                       ),
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                     ),
                     icon: const Icon(Icons.photo_library_outlined, size: 18),
                     label: const Text('Gallery'),
                   ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: isBusy
+                          ? null
+                          : () => _captureAndSubmit(autoTriggered: false),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.ceruleanAccent,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                      label: const Text('Capture'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   OutlinedButton.icon(
-                    onPressed: widget.isProcessingOcr || _isCapturing
-                        ? null
-                        : _toggleAutoDetect,
+                    onPressed: isBusy ? null : _toggleAutoDetect,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _autoDetectEnabled
                           ? AppColors.success
@@ -560,6 +600,8 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                             ? AppColors.success.withValues(alpha: 0.7)
                             : Colors.white.withValues(alpha: 0.35),
                       ),
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     icon: Icon(
                       _autoDetectEnabled
@@ -567,20 +609,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                           : Icons.pause_circle_outline_rounded,
                       size: 18,
                     ),
-                    label: Text(_autoDetectEnabled ? 'Auto <1s: ON' : 'Auto <1s: OFF'),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: widget.isProcessingOcr || _isCapturing
-                        ? null
-                        : () => _captureAndSubmit(autoTriggered: false),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.ceruleanAccent,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 42),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                    ),
-                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                    label: const Text('Manual Capture'),
+                    label: Text(_autoDetectEnabled ? 'Auto' : 'Off'),
                   ),
                 ],
               ),

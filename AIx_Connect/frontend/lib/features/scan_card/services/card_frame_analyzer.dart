@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:image/image.dart' as img;
+
 enum CardDetectionStatus {
   searching,
   lowLight,
@@ -19,10 +21,31 @@ class CardCorners {
     required this.bottomLeft,
   });
 
+  /// Orders any 4 corner points deterministically into (TL, TR, BR, BL).
+  factory CardCorners.ordered(List<Offset> points) {
+    assert(points.length == 4);
+    final sortedBySum = List<Offset>.from(points)
+      ..sort((a, b) => (a.dx + a.dy).compareTo(b.dx + b.dy));
+    final tl = sortedBySum.first;
+    final br = sortedBySum.last;
+    final remaining = [sortedBySum[1], sortedBySum[2]];
+    remaining.sort((a, b) => (a.dy - a.dx).compareTo(b.dy - b.dx));
+    final tr = remaining.first;
+    final bl = remaining.last;
+    return CardCorners(
+      topLeft: tl,
+      topRight: tr,
+      bottomRight: br,
+      bottomLeft: bl,
+    );
+  }
+
   final Offset topLeft;
   final Offset topRight;
   final Offset bottomRight;
   final Offset bottomLeft;
+
+  List<Offset> get asList => [topLeft, topRight, bottomRight, bottomLeft];
 
   double maxDeltaFrom(CardCorners other) {
     return [
@@ -52,6 +75,104 @@ class CardCorners {
     );
     return Rect.fromLTRB(minX, minY, maxX, maxY);
   }
+
+  /// Polygon area in normalized [0..1]^2 coordinates via Shoelace formula.
+  double get area {
+    final pts = asList;
+    double sum = 0;
+    for (int i = 0; i < 4; i++) {
+      final a = pts[i];
+      final b = pts[(i + 1) % 4];
+      sum += (a.dx * b.dy) - (b.dx * a.dy);
+    }
+    return sum.abs() * 0.5;
+  }
+
+  /// Verifies the quadrilateral is strictly convex with consistent winding.
+  bool get isConvex {
+    final pts = asList;
+    double? sign;
+    for (int i = 0; i < 4; i++) {
+      final p0 = pts[i];
+      final p1 = pts[(i + 1) % 4];
+      final p2 = pts[(i + 2) % 4];
+      final cross =
+          (p1.dx - p0.dx) * (p2.dy - p1.dy) - (p1.dy - p0.dy) * (p2.dx - p1.dx);
+      if (cross.abs() < 1e-6) return false;
+      if (sign == null) {
+        sign = cross;
+      } else if (sign * cross <= 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Estimates pixel aspect ratio (longer side / shorter side) for an image.
+  double aspectRatioForSize(int width, int height) {
+    final tlPx = Offset(topLeft.dx * width, topLeft.dy * height);
+    final trPx = Offset(topRight.dx * width, topRight.dy * height);
+    final brPx = Offset(bottomRight.dx * width, bottomRight.dy * height);
+    final blPx = Offset(bottomLeft.dx * width, bottomLeft.dy * height);
+
+    final avgW = ((trPx - tlPx).distance + (brPx - blPx).distance) * 0.5;
+    final avgH = ((blPx - tlPx).distance + (brPx - trPx).distance) * 0.5;
+    if (avgW <= 1 || avgH <= 1) return 0.0;
+    return math.max(avgW, avgH) / math.min(avgW, avgH);
+  }
+
+  /// Checks opposite-edge length ratio to reject heavily distorted triangles/slivers.
+  double perspectiveSkewForSize(int width, int height) {
+    final tlPx = Offset(topLeft.dx * width, topLeft.dy * height);
+    final trPx = Offset(topRight.dx * width, topRight.dy * height);
+    final brPx = Offset(bottomRight.dx * width, bottomRight.dy * height);
+    final blPx = Offset(bottomLeft.dx * width, bottomLeft.dy * height);
+
+    final wTop = (trPx - tlPx).distance;
+    final wBot = (brPx - blPx).distance;
+    final hLeft = (blPx - tlPx).distance;
+    final hRight = (brPx - trPx).distance;
+
+    if (math.min(wTop, wBot) < 4 || math.min(hLeft, hRight) < 4) return 99.0;
+    final wRatio = math.max(wTop, wBot) / math.min(wTop, wBot);
+    final hRatio = math.max(hLeft, hRight) / math.min(hLeft, hRight);
+    return math.max(wRatio, hRatio);
+  }
+
+  /// Verifies all 4 interior corner angles lie within a realistic perspective range.
+  bool hasValidCornerAngles(int width, int height) {
+    final pts = asList
+        .map((p) => Offset(p.dx * width, p.dy * height))
+        .toList(growable: false);
+    for (int i = 0; i < 4; i++) {
+      final prev = pts[(i + 3) % 4];
+      final curr = pts[i];
+      final next = pts[(i + 1) % 4];
+      final v1 = prev - curr;
+      final v2 = next - curr;
+      final len1 = v1.distance;
+      final len2 = v2.distance;
+      if (len1 < 8 || len2 < 8) return false;
+      final cosAngle =
+          ((v1.dx * v2.dx) + (v1.dy * v2.dy)) / (len1 * len2);
+      if (cosAngle.abs() > 0.58) {
+        // Outside ~[54 deg, 126 deg]
+        return false;
+      }
+    }
+    return true;
+  }
+
+  CardCorners clampToUnit() {
+    Offset clampPt(Offset p) =>
+        Offset(p.dx.clamp(0.0, 1.0), p.dy.clamp(0.0, 1.0));
+    return CardCorners(
+      topLeft: clampPt(topLeft),
+      topRight: clampPt(topRight),
+      bottomRight: clampPt(bottomRight),
+      bottomLeft: clampPt(bottomLeft),
+    );
+  }
 }
 
 class FrameAnalysisInput {
@@ -59,11 +180,13 @@ class FrameAnalysisInput {
     required this.lumaBytes,
     required this.width,
     required this.height,
+    this.bytesPerRow,
   });
 
   final Uint8List lumaBytes;
   final int width;
   final int height;
+  final int? bytesPerRow;
 }
 
 class FrameAnalysisResult {
@@ -86,15 +209,14 @@ class FrameAnalysisResult {
   final CardCorners? corners;
 }
 
-/// Pure-Dart computer vision analyzer suitable for isolate execution (`compute`).
+/// Fast pure-Dart CV analyzer for live camera luma frames (runs in isolate).
 FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
-  const targetW = 160;
-  const targetH = 120;
   final srcW = input.width;
   final srcH = input.height;
+  final stride = input.bytesPerRow ?? srcW;
   final src = input.lumaBytes;
 
-  if (srcW < 32 || srcH < 32 || src.length < srcW * srcH) {
+  if (srcW < 32 || srcH < 32 || stride < srcW || src.length < stride * (srcH - 1) + srcW) {
     return const FrameAnalysisResult(
       cardDetected: false,
       isSharp: false,
@@ -105,14 +227,24 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
     );
   }
 
-  // Downsample luma to 160x120 for fast, deterministic CV analysis
+  // Preserve original camera aspect ratio at max side 160 for accurate geometry checks.
+  final int targetW;
+  final int targetH;
+  if (srcW >= srcH) {
+    targetW = 160;
+    targetH = (160 * srcH / srcW).round().clamp(80, 160);
+  } else {
+    targetH = 160;
+    targetW = (160 * srcW / srcH).round().clamp(80, 160);
+  }
+
   final gray = Uint8List(targetW * targetH);
   double sum = 0;
   double sumSq = 0;
 
   for (int y = 0; y < targetH; y++) {
     final sy = (y * srcH) ~/ targetH;
-    final rowOffset = sy * srcW;
+    final rowOffset = sy * stride;
     final dstOffset = y * targetW;
     for (int x = 0; x < targetW; x++) {
       final sx = (x * srcW) ~/ targetW;
@@ -123,153 +255,1087 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
     }
   }
 
-  const totalPixels = targetW * targetH;
+  final totalPixels = targetW * targetH;
   final mean = sum / totalPixels;
   final variance = math.max(0.0, (sumSq / totalPixels) - (mean * mean));
   final contrast = math.sqrt(variance);
-  final isWellLit = mean >= 45 && mean <= 235 && contrast >= 18;
+  final isWellLit = mean >= 40 && mean <= 240 && contrast >= 16;
 
-  // Compute Laplacian variance in central ROI for sharpness/blur detection
+  final sharpnessScore = _computeSharpness(gray, targetW, targetH);
+  final isSharp = sharpnessScore >= 40.0;
+
+  final detectedCorners = _detectQuadFromMaps(
+    luma: gray,
+    borderDist: null,
+    w: targetW,
+    h: targetH,
+    fastMode: true,
+  );
+
+  if (detectedCorners != null) {
+    return FrameAnalysisResult(
+      cardDetected: true,
+      isSharp: isSharp,
+      isWellLit: isWellLit,
+      sharpnessScore: sharpnessScore,
+      brightness: mean,
+      contrast: contrast,
+      corners: detectedCorners,
+    );
+  }
+
+  // Fallback: detect if central frame holds crisp text/card detail even when
+  // outer border is low-contrast against background.
+  final centralEdgeRatio = _centralEdgeDensity(gray, targetW, targetH);
+  final hasCentralCardContent =
+      isWellLit && isSharp && centralEdgeRatio >= 0.032;
+
+  return FrameAnalysisResult(
+    cardDetected: hasCentralCardContent,
+    isSharp: isSharp,
+    isWellLit: isWellLit,
+    sharpnessScore: sharpnessScore,
+    brightness: mean,
+    contrast: contrast,
+  );
+}
+
+/// High-accuracy 4-corner card boundary detector for captured photos & gallery images.
+/// Combines RGB border-color distance segmentation, convex-hull fitting, and
+/// orientation-aware edge projection with 4-line RANSAC/weighted refinement.
+CardCorners? detectCardCornersFromImage(img.Image bakedImage) {
+  final srcW = bakedImage.width;
+  final srcH = bakedImage.height;
+  if (srcW < 64 || srcH < 64) return null;
+
+  const maxDim = 320;
+  final int workW;
+  final int workH;
+  if (srcW >= srcH) {
+    workW = maxDim;
+    workH = (maxDim * srcH / srcW).round().clamp(120, maxDim);
+  } else {
+    workH = maxDim;
+    workW = (maxDim * srcW / srcH).round().clamp(120, maxDim);
+  }
+
+  final resized = img.copyResize(
+    bakedImage,
+    width: workW,
+    height: workH,
+    interpolation: img.Interpolation.average,
+  );
+
+  final n = workW * workH;
+  final rArr = Uint8List(n);
+  final gArr = Uint8List(n);
+  final bArr = Uint8List(n);
+  final luma = Uint8List(n);
+
+  for (int y = 0; y < workH; y++) {
+    final rowOffset = y * workW;
+    for (int x = 0; x < workW; x++) {
+      final px = resized.getPixel(x, y);
+      final r = px.r.toInt().clamp(0, 255);
+      final g = px.g.toInt().clamp(0, 255);
+      final b = px.b.toInt().clamp(0, 255);
+      final idx = rowOffset + x;
+      rArr[idx] = r;
+      gArr[idx] = g;
+      bArr[idx] = b;
+      luma[idx] = ((299 * r + 587 * g + 114 * b) ~/ 1000).clamp(0, 255);
+    }
+  }
+
+  final borderDist = _computeBorderColorDistance(rArr, gArr, bArr, workW, workH);
+
+  return _detectQuadFromMaps(
+    luma: luma,
+    borderDist: borderDist,
+    w: workW,
+    h: workH,
+    fastMode: false,
+  );
+}
+
+Uint8List _computeBorderColorDistance(
+  Uint8List rArr,
+  Uint8List gArr,
+  Uint8List bArr,
+  int w,
+  int h,
+) {
+  final padX = math.max(2, (w * 0.03).round());
+  final padY = math.max(2, (h * 0.03).round());
+
+  List<int> medianRgb(int x0, int y0, int x1, int y1) {
+    final rs = <int>[];
+    final gs = <int>[];
+    final bs = <int>[];
+    for (int y = y0; y < y1; y++) {
+      for (int x = x0; x < x1; x++) {
+        final idx = y * w + x;
+        rs.add(rArr[idx]);
+        gs.add(gArr[idx]);
+        bs.add(bArr[idx]);
+      }
+    }
+    if (rs.isEmpty) return [128, 128, 128];
+    rs.sort();
+    gs.sort();
+    bs.sort();
+    final mid = rs.length ~/ 2;
+    return [rs[mid], gs[mid], bs[mid]];
+  }
+
+  final strips = <List<int>>[
+    medianRgb(0, 0, w, padY), // top
+    medianRgb(0, h - padY, w, h), // bottom
+    medianRgb(0, 0, padX, h), // left
+    medianRgb(w - padX, 0, w, h), // right
+  ];
+
+  // Use the two closest strips' average or minimum Euclidean distance to strip medians
+  final distMap = Uint8List(w * h);
+  for (int i = 0; i < w * h; i++) {
+    final r = rArr[i];
+    final g = gArr[i];
+    final b = bArr[i];
+    double minDist = 1e9;
+    for (final s in strips) {
+      final dr = (r - s[0]).toDouble();
+      final dg = (g - s[1]).toDouble();
+      final db = (b - s[2]).toDouble();
+      final d = math.sqrt(dr * dr + dg * dg + db * db);
+      if (d < minDist) minDist = d;
+    }
+    distMap[i] = minDist.clamp(0.0, 255.0).round();
+  }
+  return distMap;
+}
+
+double _computeSharpness(Uint8List gray, int w, int h) {
+  final x0 = (w * 0.12).round();
+  final x1 = w - x0;
+  final y0 = (h * 0.12).round();
+  final y1 = h - y0;
+  if (x1 <= x0 + 2 || y1 <= y0 + 2) return 0;
+
   double lapSum = 0;
   double lapSumSq = 0;
   int lapCount = 0;
-  for (int y = 16; y < targetH - 16; y++) {
-    for (int x = 16; x < targetW - 16; x++) {
-      final idx = y * targetW + x;
+  for (int y = y0; y < y1; y++) {
+    final row = y * w;
+    for (int x = x0; x < x1; x++) {
+      final idx = row + x;
       final lap = (-4 * gray[idx] +
               gray[idx - 1] +
               gray[idx + 1] +
-              gray[idx - targetW] +
-              gray[idx + targetW])
+              gray[idx - w] +
+              gray[idx + w])
           .toDouble();
       lapSum += lap;
       lapSumSq += lap * lap;
       lapCount++;
     }
   }
-  final lapMean = lapCount > 0 ? lapSum / lapCount : 0.0;
-  final sharpnessScore =
-      lapCount > 0 ? math.max(0.0, (lapSumSq / lapCount) - lapMean * lapMean) : 0.0;
-  final isSharp = sharpnessScore >= 45.0;
+  if (lapCount == 0) return 0;
+  final lapMean = lapSum / lapCount;
+  return math.max(0.0, (lapSumSq / lapCount) - lapMean * lapMean);
+}
 
-  // Sobel edge projections to locate rectangular business card boundary
-  final rowEnergy = Float64List(targetH);
-  final colEnergy = Float64List(targetW);
-  int centralEdgePixels = 0;
-  const centralArea = (targetH - 32) * (targetW - 32);
+double _centralEdgeDensity(Uint8List gray, int w, int h) {
+  final x0 = (w * 0.15).round();
+  final x1 = w - x0;
+  final y0 = (h * 0.15).round();
+  final y1 = h - y0;
+  if (x1 <= x0 + 2 || y1 <= y0 + 2) return 0;
 
-  for (int y = 2; y < targetH - 2; y++) {
-    for (int x = 2; x < targetW - 2; x++) {
-      final idx = y * targetW + x;
-      final gx = (gray[idx + 1] - gray[idx - 1]).abs().toDouble();
-      final gy = (gray[idx + targetW] - gray[idx - targetW]).abs().toDouble();
-      final mag = gx + gy;
-      if (mag > 42) {
-        rowEnergy[y] += gy;
-        colEnergy[x] += gx;
+  int edgePixels = 0;
+  final area = (x1 - x0) * (y1 - y0);
+  for (int y = y0; y < y1; y++) {
+    final row = y * w;
+    for (int x = x0; x < x1; x++) {
+      final idx = row + x;
+      final gx = (gray[idx + 1] - gray[idx - 1]).abs();
+      final gy = (gray[idx + w] - gray[idx - w]).abs();
+      if (gx + gy > 34) edgePixels++;
+    }
+  }
+  return area > 0 ? edgePixels / area : 0;
+}
+
+Uint8List _gaussianBlur3x3(Uint8List src, int w, int h) {
+  final dst = Uint8List.fromList(src);
+  for (int y = 1; y < h - 1; y++) {
+    final row = y * w;
+    for (int x = 1; x < w - 1; x++) {
+      final idx = row + x;
+      final val = (src[idx - w - 1] +
+              2 * src[idx - w] +
+              src[idx - w + 1] +
+              2 * src[idx - 1] +
+              4 * src[idx] +
+              2 * src[idx + 1] +
+              src[idx + w - 1] +
+              2 * src[idx + w] +
+              src[idx + w + 1]) >>
+          4;
+      dst[idx] = val;
+    }
+  }
+  return dst;
+}
+
+class _GradientField {
+  _GradientField(this.gx, this.gy, this.mag);
+  final Float32List gx;
+  final Float32List gy;
+  final Float32List mag;
+}
+
+_GradientField _computeGradients(
+  Uint8List smoothLuma,
+  Uint8List? smoothBorderDist,
+  int w,
+  int h,
+) {
+  final n = w * h;
+  final gx = Float32List(n);
+  final gy = Float32List(n);
+  final mag = Float32List(n);
+
+  for (int y = 1; y < h - 1; y++) {
+    final row = y * w;
+    for (int x = 1; x < w - 1; x++) {
+      final i = row + x;
+      final lgx = (-smoothLuma[i - w - 1] +
+              smoothLuma[i - w + 1] -
+              2 * smoothLuma[i - 1] +
+              2 * smoothLuma[i + 1] -
+              smoothLuma[i + w - 1] +
+              smoothLuma[i + w + 1])
+          .toDouble();
+      final lgy = (-smoothLuma[i - w - 1] -
+              2 * smoothLuma[i - w] -
+              smoothLuma[i - w + 1] +
+              smoothLuma[i + w - 1] +
+              2 * smoothLuma[i + w] +
+              smoothLuma[i + w + 1])
+          .toDouble();
+      double lmag = math.sqrt(lgx * lgx + lgy * lgy) * 0.25;
+
+      double fx = lgx * 0.25;
+      double fy = lgy * 0.25;
+
+      if (smoothBorderDist != null) {
+        final bgx = (-smoothBorderDist[i - w - 1] +
+                smoothBorderDist[i - w + 1] -
+                2 * smoothBorderDist[i - 1] +
+                2 * smoothBorderDist[i + 1] -
+                smoothBorderDist[i + w - 1] +
+                smoothBorderDist[i + w + 1]) *
+            0.25;
+        final bgy = (-smoothBorderDist[i - w - 1] -
+                2 * smoothBorderDist[i - w] -
+                smoothBorderDist[i - w + 1] +
+                smoothBorderDist[i + w - 1] +
+                2 * smoothBorderDist[i + w] +
+                smoothBorderDist[i + w + 1]) *
+            0.25;
+        final bmag = math.sqrt(bgx * bgx + bgy * bgy);
+        if (bmag > lmag) {
+          lmag = bmag;
+          fx = bgx;
+          fy = bgy;
+        }
       }
-      if (mag > 35 &&
-          y >= 16 &&
-          y < targetH - 16 &&
-          x >= 16 &&
-          x < targetW - 16) {
-        centralEdgePixels++;
+
+      gx[i] = fx;
+      gy[i] = fy;
+      mag[i] = lmag;
+    }
+  }
+  return _GradientField(gx, gy, mag);
+}
+
+CardCorners? _detectQuadFromMaps({
+  required Uint8List luma,
+  required Uint8List? borderDist,
+  required int w,
+  required int h,
+  required bool fastMode,
+}) {
+  final smoothLuma = _gaussianBlur3x3(luma, w, h);
+  final smoothBorder =
+      borderDist != null ? _gaussianBlur3x3(borderDist, w, h) : null;
+  final grad = _computeGradients(smoothLuma, smoothBorder, w, h);
+
+  final candidates = <CardCorners>[];
+
+  // Strategy 1: Foreground mask + convex hull + rotating calipers + line refinement
+  if (smoothBorder != null) {
+    final borderThresh = math.max(18, _otsuThreshold(smoothBorder));
+    _addMaskCandidates(
+      candidates: candidates,
+      map: smoothBorder,
+      thresh: borderThresh,
+      above: true,
+      w: w,
+      h: h,
+      grad: grad,
+    );
+  }
+
+  final lumaOtsu = _otsuThreshold(smoothLuma);
+  _addMaskCandidates(
+    candidates: candidates,
+    map: smoothLuma,
+    thresh: lumaOtsu,
+    above: true,
+    w: w,
+    h: h,
+    grad: grad,
+  );
+  _addMaskCandidates(
+    candidates: candidates,
+    map: smoothLuma,
+    thresh: lumaOtsu,
+    above: false,
+    w: w,
+    h: h,
+    grad: grad,
+  );
+
+  // Strategy 2: Dominant-orientation rotated edge projections + line refinement
+  final angles = _dominantCardAngles(grad, w, h, maxAngles: fastMode ? 2 : 3);
+  for (final theta in angles) {
+    final quad = _findQuadAtOrientation(grad, w, h, theta);
+    if (quad != null) {
+      candidates.add(quad);
+      final refined = _refineQuadWithEdgeLines(quad, grad, w, h);
+      if (refined != null) candidates.add(refined);
+    }
+  }
+
+  if (candidates.isEmpty) return null;
+
+  CardCorners? best;
+  double bestScore = -1e9;
+  for (final rawQuad in candidates) {
+    final quad = rawQuad.clampToUnit();
+    if (!_isValidCardQuad(quad, w, h)) continue;
+    final score = _scoreQuad(quad, smoothLuma, smoothBorder, grad, w, h);
+    if (score > bestScore) {
+      bestScore = score;
+      best = quad;
+    }
+  }
+
+  // Require meaningful boundary support so blank backgrounds don't trigger false positives
+  if (best == null || bestScore < (fastMode ? 12.0 : 16.0)) {
+    return null;
+  }
+  return best;
+}
+
+int _otsuThreshold(Uint8List data) {
+  final hist = Int32List(256);
+  for (int i = 0; i < data.length; i++) {
+    hist[data[i]]++;
+  }
+  final total = data.length;
+  double sum = 0;
+  for (int i = 0; i < 256; i++) {
+    sum += i * hist[i];
+  }
+  double sumB = 0;
+  int wB = 0;
+  double varMax = 0;
+  int threshold = 128;
+  for (int t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB == 0) continue;
+    final wF = total - wB;
+    if (wF == 0) break;
+    sumB += t * hist[t];
+    final mB = sumB / wB;
+    final mF = (sum - sumB) / wF;
+    final varBetween = wB.toDouble() * wF.toDouble() * (mB - mF) * (mB - mF);
+    if (varBetween > varMax) {
+      varMax = varBetween;
+      threshold = t;
+    }
+  }
+  return threshold;
+}
+
+void _addMaskCandidates({
+  required List<CardCorners> candidates,
+  required Uint8List map,
+  required int thresh,
+  required bool above,
+  required int w,
+  required int h,
+  required _GradientField grad,
+}) {
+  final n = w * h;
+  final mask = Uint8List(n);
+  for (int i = 0; i < n; i++) {
+    final fg = above ? (map[i] >= thresh) : (map[i] <= thresh);
+    if (fg) mask[i] = 1;
+  }
+
+  // Find largest central connected component that isn't almost the full image
+  final visited = Uint8List(n);
+  final queue = Int32List(n);
+  final minArea = (n * 0.12).round();
+  final maxArea = (n * 0.93).round();
+
+  List<Offset>? bestPts;
+  int bestScore = 0;
+
+  // Seed BFS inside the central 60% region to skip edge background blobs quickly
+  final x0 = (w * 0.20).round();
+  final x1 = (w * 0.80).round();
+  final y0 = (h * 0.20).round();
+  final y1 = (h * 0.80).round();
+
+  for (int sy = y0; sy < y1; sy += 3) {
+    for (int sx = x0; sx < x1; sx += 3) {
+      final startIdx = sy * w + sx;
+      if (mask[startIdx] == 0 || visited[startIdx] == 1) continue;
+
+      int head = 0;
+      int tail = 0;
+      queue[tail++] = startIdx;
+      visited[startIdx] = 1;
+      int borderTouches = 0;
+      final boundaryPts = <Offset>[];
+
+      while (head < tail) {
+        final idx = queue[head++];
+        final px = idx % w;
+        final py = idx ~/ w;
+        if (px <= 1 || px >= w - 2 || py <= 1 || py >= h - 2) {
+          borderTouches++;
+        }
+        bool isBoundary = false;
+        if (px > 0) {
+          final nb = idx - 1;
+          if (mask[nb] == 0) {
+            isBoundary = true;
+          } else if (visited[nb] == 0) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+        if (px < w - 1) {
+          final nb = idx + 1;
+          if (mask[nb] == 0) {
+            isBoundary = true;
+          } else if (visited[nb] == 0) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+        if (py > 0) {
+          final nb = idx - w;
+          if (mask[nb] == 0) {
+            isBoundary = true;
+          } else if (visited[nb] == 0) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+        if (py < h - 1) {
+          final nb = idx + w;
+          if (mask[nb] == 0) {
+            isBoundary = true;
+          } else if (visited[nb] == 0) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+        if (isBoundary) {
+          boundaryPts.add(Offset(px.toDouble(), py.toDouble()));
+        }
+      }
+
+      if (tail >= minArea && tail <= maxArea && boundaryPts.length >= 16) {
+        // Penalize background blobs that wrap around all 4 image edges
+        final perimeterRatio = borderTouches / (2.0 * (w + h));
+        if (perimeterRatio < 0.65 && tail > bestScore) {
+          bestScore = tail;
+          bestPts = boundaryPts;
+        }
       }
     }
   }
 
-  final top = _findStrongestPeak(rowEnergy, 4, (targetH * 0.42).round());
-  final bottom =
-      _findStrongestPeak(rowEnergy, (targetH * 0.58).round(), targetH - 5);
-  final left = _findStrongestPeak(colEnergy, 4, (targetW * 0.38).round());
-  final right =
-      _findStrongestPeak(colEnergy, (targetW * 0.62).round(), targetW - 5);
+  if (bestPts == null) return;
+  final hull = _convexHull(bestPts);
+  if (hull.length < 4) return;
 
-  if (top == null || bottom == null || left == null || right == null) {
-    final centralEdgeRatio =
-        centralArea > 0 ? centralEdgePixels / centralArea : 0.0;
-    final hasCentralCardContent =
-        isWellLit && isSharp && centralEdgeRatio >= 0.03;
-    return FrameAnalysisResult(
-      cardDetected: hasCentralCardContent,
-      isSharp: isSharp,
-      isWellLit: isWellLit,
-      sharpnessScore: sharpnessScore,
-      brightness: mean,
-      contrast: contrast,
-    );
+  final rect = _minAreaRectFromHull(hull, w, h);
+  if (rect != null) {
+    candidates.add(rect);
+    final refined = _refineQuadWithEdgeLines(rect, grad, w, h);
+    if (refined != null) {
+      candidates.add(refined);
+    }
   }
-
-  final cardW = (right - left) / targetW;
-  final cardH = (bottom - top) / targetH;
-  final areaRatio = cardW * cardH;
-
-  // Pixel aspect ratio check against standard business card proportions (~1.4 to 2.0)
-  final pixelW = (right - left).toDouble();
-  final pixelH = (bottom - top).toDouble();
-  final aspectRatio =
-      pixelH > 0 && pixelW > 0 ? math.max(pixelW, pixelH) / math.min(pixelW, pixelH) : 0.0;
-
-  final validGeometry =
-      areaRatio >= 0.22 && areaRatio <= 0.90 && aspectRatio >= 1.25 && aspectRatio <= 2.15;
-
-  if (!validGeometry) {
-    final centralEdgeRatio =
-        centralArea > 0 ? centralEdgePixels / centralArea : 0.0;
-    final hasCentralCardContent =
-        isWellLit && isSharp && centralEdgeRatio >= 0.03;
-    return FrameAnalysisResult(
-      cardDetected: hasCentralCardContent,
-      isSharp: isSharp,
-      isWellLit: isWellLit,
-      sharpnessScore: sharpnessScore,
-      brightness: mean,
-      contrast: contrast,
-    );
-  }
-
-  final corners = CardCorners(
-    topLeft: Offset(left / targetW, top / targetH),
-    topRight: Offset(right / targetW, top / targetH),
-    bottomRight: Offset(right / targetW, bottom / targetH),
-    bottomLeft: Offset(left / targetW, bottom / targetH),
-  );
-
-  return FrameAnalysisResult(
-    cardDetected: true,
-    isSharp: isSharp,
-    isWellLit: isWellLit,
-    sharpnessScore: sharpnessScore,
-    brightness: mean,
-    contrast: contrast,
-    corners: corners,
-  );
 }
 
-int? _findStrongestPeak(Float64List energy, int start, int end) {
-  if (end <= start) return null;
-  double bestVal = 0;
-  int bestIdx = -1;
+List<Offset> _convexHull(List<Offset> points) {
+  if (points.length <= 3) return points;
+  final pts = List<Offset>.from(points)
+    ..sort((a, b) {
+      final cmp = a.dx.compareTo(b.dx);
+      return cmp != 0 ? cmp : a.dy.compareTo(b.dy);
+    });
+
+  double cross(Offset o, Offset a, Offset b) =>
+      (a.dx - o.dx) * (b.dy - o.dy) - (a.dy - o.dy) * (b.dx - o.dx);
+
+  final lower = <Offset>[];
+  for (final p in pts) {
+    while (lower.length >= 2 &&
+        cross(lower[lower.length - 2], lower.last, p) <= 0) {
+      lower.removeLast();
+    }
+    lower.add(p);
+  }
+
+  final upper = <Offset>[];
+  for (int i = pts.length - 1; i >= 0; i--) {
+    final p = pts[i];
+    while (upper.length >= 2 &&
+        cross(upper[upper.length - 2], upper.last, p) <= 0) {
+      upper.removeLast();
+    }
+    upper.add(p);
+  }
+
+  lower.removeLast();
+  upper.removeLast();
+  return [...lower, ...upper];
+}
+
+CardCorners? _minAreaRectFromHull(List<Offset> hull, int w, int h) {
+  if (hull.length < 3) return null;
+  double minArea = double.infinity;
+  List<Offset>? bestCorners;
+
+  for (int i = 0; i < hull.length; i++) {
+    final p1 = hull[i];
+    final p2 = hull[(i + 1) % hull.length];
+    final edge = p2 - p1;
+    final len = edge.distance;
+    if (len < 1e-3) continue;
+    final ux = edge.dx / len;
+    final uy = edge.dy / len;
+    final vx = -uy;
+    final vy = ux;
+
+    double minU = double.infinity;
+    double maxU = -double.infinity;
+    double minV = double.infinity;
+    double maxV = -double.infinity;
+
+    for (final p in hull) {
+      final u = p.dx * ux + p.dy * uy;
+      final v = p.dx * vx + p.dy * vy;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+
+    final area = (maxU - minU) * (maxV - minV);
+    if (area < minArea) {
+      minArea = area;
+      Offset toWorld(double u, double v) => Offset(
+            (u * ux + v * vx) / w,
+            (u * uy + v * vy) / h,
+          );
+      bestCorners = [
+        toWorld(minU, minV),
+        toWorld(maxU, minV),
+        toWorld(maxU, maxV),
+        toWorld(minU, maxV),
+      ];
+    }
+  }
+
+  if (bestCorners == null) return null;
+  return CardCorners.ordered(bestCorners);
+}
+
+List<double> _dominantCardAngles(_GradientField grad, int w, int h,
+    {int maxAngles = 3}) {
+  final bins = Float64List(90);
+  for (int y = 2; y < h - 2; y++) {
+    final row = y * w;
+    for (int x = 2; x < w - 2; x++) {
+      final i = row + x;
+      final m = grad.mag[i];
+      if (m < 14.0) continue;
+      double deg = math.atan2(grad.gy[i], grad.gx[i]) * 180.0 / math.pi;
+      deg = ((deg % 90.0) + 90.0) % 90.0;
+      final bin = deg.floor().clamp(0, 89);
+      bins[bin] += m;
+    }
+  }
+
+  // Always include 0 deg (standard upright card) plus strongest non-zero peaks
+  final results = <double>[0.0];
+  final indexed = List<int>.generate(90, (i) => i)
+    ..sort((a, b) => bins[b].compareTo(bins[a]));
+  for (final b in indexed) {
+    if (results.length >= maxAngles) break;
+    // Map bin [0..89] into [-45..+44] degrees
+    final deg = b > 45 ? (b - 90).toDouble() : b.toDouble();
+    final rad = deg * math.pi / 180.0;
+    final tooClose = results.any((r) => (r - rad).abs() < 4.0 * math.pi / 180.0);
+    if (!tooClose && bins[b] > 0) {
+      results.add(rad);
+    }
+  }
+  return results;
+}
+
+CardCorners? _findQuadAtOrientation(
+  _GradientField grad,
+  int w,
+  int h,
+  double theta,
+) {
+  final cosT = math.cos(theta);
+  final sinT = math.sin(theta);
+  final cx = w * 0.5;
+  final cy = h * 0.5;
+
+  final halfDiag = (0.5 * math.sqrt(w * w + h * h)).ceil() + 2;
+  final lenU = halfDiag * 2 + 1;
+  final lenV = halfDiag * 2 + 1;
+  final uEnergy = Float64List(lenU);
+  final vEnergy = Float64List(lenV);
+
+  for (int y = 2; y < h - 2; y++) {
+    final row = y * w;
+    final dy = y - cy;
+    for (int x = 2; x < w - 2; x++) {
+      final i = row + x;
+      final m = grad.mag[i];
+      if (m < 14.0) continue;
+      final dx = x - cx;
+      final u = (dx * cosT + dy * sinT + halfDiag).round();
+      final v = (-dx * sinT + dy * cosT + halfDiag).round();
+      if (u < 0 || u >= lenU || v < 0 || v >= lenV) continue;
+
+      final gu = (grad.gx[i] * cosT + grad.gy[i] * sinT).abs();
+      final gv = (-grad.gx[i] * sinT + grad.gy[i] * cosT).abs();
+      if (gu > gv * 1.15) {
+        uEnergy[u] += gu;
+      }
+      if (gv > gu * 1.15) {
+        vEnergy[v] += gv;
+      }
+    }
+  }
+
+  final leftCandidates = _findBoundaryPeaks(
+    uEnergy,
+    2,
+    (halfDiag - w * 0.08).round().clamp(3, lenU - 2),
+    preferOuterFromStart: true,
+  );
+  final rightCandidates = _findBoundaryPeaks(
+    uEnergy,
+    (halfDiag + w * 0.08).round().clamp(2, lenU - 3),
+    lenU - 3,
+    preferOuterFromStart: false,
+  );
+  final topCandidates = _findBoundaryPeaks(
+    vEnergy,
+    2,
+    (halfDiag - h * 0.08).round().clamp(3, lenV - 2),
+    preferOuterFromStart: true,
+  );
+  final bottomCandidates = _findBoundaryPeaks(
+    vEnergy,
+    (halfDiag + h * 0.08).round().clamp(2, lenV - 3),
+    lenV - 3,
+    preferOuterFromStart: false,
+  );
+
+  if (leftCandidates.isEmpty ||
+      rightCandidates.isEmpty ||
+      topCandidates.isEmpty ||
+      bottomCandidates.isEmpty) {
+    return null;
+  }
+
+  CardCorners? best;
+  double bestPairScore = -1;
+  final imgArea = (w * h).toDouble();
+
+  for (final l in leftCandidates) {
+    for (final r in rightCandidates) {
+      final pw = (r - l).toDouble();
+      if (pw < w * 0.25) continue;
+      for (final t in topCandidates) {
+        for (final b in bottomCandidates) {
+          final ph = (b - t).toDouble();
+          if (ph < h * 0.20) continue;
+          final areaRatio = (pw * ph) / imgArea;
+          if (areaRatio < 0.14 || areaRatio > 0.94) continue;
+          final aspect = math.max(pw, ph) / math.min(pw, ph);
+          if (aspect < 1.20 || aspect > 2.35) continue;
+
+          // Score favors strong edge sum and moderate aspect closeness to card (~1.6)
+          final edgeSum = uEnergy[l] + uEnergy[r] + vEnergy[t] + vEnergy[b];
+          final aspectBonus = 1.0 - ((aspect - 1.62).abs() * 0.25).clamp(0.0, 0.4);
+          final score = edgeSum * aspectBonus;
+          if (score > bestPairScore) {
+            bestPairScore = score;
+            Offset toNorm(int uIdx, int vIdx) {
+              final u = (uIdx - halfDiag).toDouble();
+              final v = (vIdx - halfDiag).toDouble();
+              final wx = u * cosT - v * sinT + cx;
+              final wy = u * sinT + v * cosT + cy;
+              return Offset(wx / w, wy / h);
+            }
+
+            best = CardCorners.ordered([
+              toNorm(l, t),
+              toNorm(r, t),
+              toNorm(r, b),
+              toNorm(l, b),
+            ]);
+          }
+        }
+      }
+    }
+  }
+  return best;
+}
+
+List<int> _findBoundaryPeaks(
+  Float64List energy,
+  int start,
+  int end, {
+  required bool preferOuterFromStart,
+}) {
+  if (end <= start + 2) return const [];
+  double maxVal = 0;
   double total = 0;
   for (int i = start; i <= end; i++) {
     total += energy[i];
-    if (energy[i] > bestVal) {
-      bestVal = energy[i];
-      bestIdx = i;
-    }
+    if (energy[i] > maxVal) maxVal = energy[i];
   }
   final avg = total / (end - start + 1);
-  if (bestIdx == -1 || bestVal < math.max(180.0, avg * 1.85)) {
+  final minThresh = math.max(45.0, math.max(avg * 1.45, maxVal * 0.30));
+
+  final peaks = <int>[];
+  for (int i = start + 1; i < end; i++) {
+    if (energy[i] >= minThresh &&
+        energy[i] >= energy[i - 1] &&
+        energy[i] >= energy[i + 1]) {
+      peaks.add(i);
+    }
+  }
+  if (peaks.isEmpty) return const [];
+
+  // Keep top peaks by strength, plus the outermost strong peak (so inner bold headers
+  // don't hide the actual outer card edge!)
+  final byStrength = List<int>.from(peaks)
+    ..sort((a, b) => energy[b].compareTo(energy[a]));
+  final selected = byStrength.take(2).toSet();
+  selected.add(preferOuterFromStart ? peaks.first : peaks.last);
+  return selected.toList(growable: false);
+}
+
+class _Line2D {
+  const _Line2D(this.a, this.b, this.c); // a*x + b*y + c = 0
+  final double a;
+  final double b;
+  final double c;
+
+  Offset? intersect(_Line2D other) {
+    final det = a * other.b - other.a * b;
+    if (det.abs() < 1e-6) return null;
+    final x = (b * other.c - other.b * c) / det;
+    final y = (other.a * c - a * other.c) / det;
+    return Offset(x, y);
+  }
+}
+
+/// Refines each of the 4 edges independently using iteratively reweighted
+/// edge-pixel line fitting (robust to rounded corners and fingers on one side).
+CardCorners? _refineQuadWithEdgeLines(
+  CardCorners initial,
+  _GradientField grad,
+  int w,
+  int h,
+) {
+  final pts = [
+    Offset(initial.topLeft.dx * w, initial.topLeft.dy * h),
+    Offset(initial.topRight.dx * w, initial.topRight.dy * h),
+    Offset(initial.bottomRight.dx * w, initial.bottomRight.dy * h),
+    Offset(initial.bottomLeft.dx * w, initial.bottomLeft.dy * h),
+  ];
+
+  final band = math.max(5.0, math.min(w, h) * 0.055);
+  final topLine = _fitLineAlongEdge(pts[0], pts[1], grad, w, h, band);
+  final rightLine = _fitLineAlongEdge(pts[1], pts[2], grad, w, h, band);
+  final bottomLine = _fitLineAlongEdge(pts[2], pts[3], grad, w, h, band);
+  final leftLine = _fitLineAlongEdge(pts[3], pts[0], grad, w, h, band);
+
+  if (topLine == null ||
+      rightLine == null ||
+      bottomLine == null ||
+      leftLine == null) {
     return null;
   }
-  return bestIdx;
+
+  final tl = topLine.intersect(leftLine);
+  final tr = topLine.intersect(rightLine);
+  final br = bottomLine.intersect(rightLine);
+  final bl = bottomLine.intersect(leftLine);
+  if (tl == null || tr == null || br == null || bl == null) return null;
+
+  return CardCorners.ordered([
+    Offset(tl.dx / w, tl.dy / h),
+    Offset(tr.dx / w, tr.dy / h),
+    Offset(br.dx / w, br.dy / h),
+    Offset(bl.dx / w, bl.dy / h),
+  ]);
+}
+
+_Line2D? _fitLineAlongEdge(
+  Offset a,
+  Offset b,
+  _GradientField grad,
+  int w,
+  int h,
+  double band,
+) {
+  final ab = b - a;
+  final len = ab.distance;
+  if (len < 12) return null;
+  final tx = ab.dx / len;
+  final ty = ab.dy / len;
+  // Normal vector to segment
+  final nx = -ty;
+  final ny = tx;
+
+  final samplesX = <double>[];
+  final samplesY = <double>[];
+  final samplesW = <double>[];
+
+  final steps = len.round().clamp(16, 200);
+  // Skip 10% near corners to ignore rounded corners / adjacent lines
+  final iStart = (steps * 0.10).round();
+  final iEnd = (steps * 0.90).round();
+
+  for (int s = iStart; s <= iEnd; s++) {
+    final t = s / steps;
+    final px = a.dx + ab.dx * t;
+    final py = a.dy + ab.dy * t;
+
+    double bestMag = 0;
+    double bestX = px;
+    double bestY = py;
+    for (int d = -band.round(); d <= band.round(); d++) {
+      final sx = (px + nx * d).round();
+      final sy = (py + ny * d).round();
+      if (sx < 1 || sx >= w - 1 || sy < 1 || sy >= h - 1) continue;
+      final idx = sy * w + sx;
+      // Weight directional edge component perpendicular to edge segment
+      final orthoMag = (grad.gx[idx] * nx + grad.gy[idx] * ny).abs();
+      if (orthoMag > bestMag) {
+        bestMag = orthoMag;
+        bestX = sx.toDouble();
+        bestY = sy.toDouble();
+      }
+    }
+
+    if (bestMag >= 10.0) {
+      samplesX.add(bestX);
+      samplesY.add(bestY);
+      samplesW.add(bestMag);
+    }
+  }
+
+  if (samplesX.length < 6) {
+    // Fallback to original edge segment line
+    return _Line2D(nx, ny, -(nx * a.dx + ny * a.dy));
+  }
+
+  // Two-pass IRLS (trimmed weighted TLS) to reject finger bumps or noise
+  final weights = List<double>.from(samplesW);
+  _Line2D? fitted;
+  for (int iter = 0; iter < 2; iter++) {
+    double wSum = 0;
+    double meanX = 0;
+    double meanY = 0;
+    for (int i = 0; i < samplesX.length; i++) {
+      wSum += weights[i];
+      meanX += weights[i] * samplesX[i];
+      meanY += weights[i] * samplesY[i];
+    }
+    if (wSum <= 1e-6) break;
+    meanX /= wSum;
+    meanY /= wSum;
+
+    double sxx = 0;
+    double syy = 0;
+    double sxy = 0;
+    for (int i = 0; i < samplesX.length; i++) {
+      final dx = samplesX[i] - meanX;
+      final dy = samplesY[i] - meanY;
+      sxx += weights[i] * dx * dx;
+      syy += weights[i] * dy * dy;
+      sxy += weights[i] * dx * dy;
+    }
+
+    // Smallest eigenvector of 2x2 covariance gives normal (na, nb)
+    final trace = sxx + syy;
+    final diff = sxx - syy;
+    final disc = math.sqrt(diff * diff + 4 * sxy * sxy);
+    final lambdaMin = 0.5 * (trace - disc);
+    double na = sxy;
+    double nb = lambdaMin - sxx;
+    if (na.abs() < 1e-6 && nb.abs() < 1e-6) {
+      na = nx;
+      nb = ny;
+    } else {
+      final nLen = math.sqrt(na * na + nb * nb);
+      na /= nLen;
+      nb /= nLen;
+    }
+    final nc = -(na * meanX + nb * meanY);
+    fitted = _Line2D(na, nb, nc);
+
+    // Reject outliers (> 2.5 px away from fitted line) on second pass
+    for (int i = 0; i < samplesX.length; i++) {
+      final dist = (na * samplesX[i] + nb * samplesY[i] + nc).abs();
+      weights[i] = dist <= 2.5 ? samplesW[i] : samplesW[i] * 0.05;
+    }
+  }
+
+  return fitted ?? _Line2D(nx, ny, -(nx * a.dx + ny * a.dy));
+}
+
+bool _isValidCardQuad(CardCorners quad, int w, int h) {
+  if (!quad.isConvex) return false;
+  final areaRatio = quad.area;
+  if (areaRatio < 0.12 || areaRatio > 0.96) return false;
+  final aspect = quad.aspectRatioForSize(w, h);
+  if (aspect < 1.18 || aspect > 2.40) return false;
+  final skew = quad.perspectiveSkewForSize(w, h);
+  if (skew > 1.65) return false;
+  return quad.hasValidCornerAngles(w, h);
+}
+
+double _scoreQuad(
+  CardCorners quad,
+  Uint8List smoothLuma,
+  Uint8List? smoothBorder,
+  _GradientField grad,
+  int w,
+  int h,
+) {
+  final pts = [
+    Offset(quad.topLeft.dx * w, quad.topLeft.dy * h),
+    Offset(quad.topRight.dx * w, quad.topRight.dy * h),
+    Offset(quad.bottomRight.dx * w, quad.bottomRight.dy * h),
+    Offset(quad.bottomLeft.dx * w, quad.bottomLeft.dy * h),
+  ];
+
+  double edgeSupportSum = 0;
+  int supportedSamples = 0;
+  int totalSamples = 0;
+  double innerOuterContrast = 0;
+  int contrastSamples = 0;
+
+  for (int e = 0; e < 4; e++) {
+    final p0 = pts[e];
+    final p1 = pts[(e + 1) % 4];
+    final dir = p1 - p0;
+    final len = dir.distance;
+    if (len < 10) return -1e9;
+    final tx = dir.dx / len;
+    final ty = dir.dy / len;
+    // Outward normal for clockwise winding in screen coordinates (y-down)
+    final outNx = ty;
+    final outNy = -tx;
+
+    const samples = 24;
+    for (int s = 2; s < samples - 2; s++) {
+      final t = s / samples;
+      final bx = p0.dx + dir.dx * t;
+      final by = p0.dy + dir.dy * t;
+
+      double localMax = 0;
+      for (int d = -2; d <= 2; d++) {
+        final sx = (bx + outNx * d).round();
+        final sy = (by + outNy * d).round();
+        if (sx < 1 || sx >= w - 1 || sy < 1 || sy >= h - 1) continue;
+        final idx = sy * w + sx;
+        final orthoMag = (grad.gx[idx] * outNx + grad.gy[idx] * outNy).abs();
+        if (orthoMag > localMax) localMax = orthoMag;
+      }
+      totalSamples++;
+      edgeSupportSum += math.min(localMax, 80.0);
+      if (localMax >= 10.0) supportedSamples++;
+
+      // Compare inner vs outer luminance/color separation along the edge
+      final inX = (bx - outNx * 5).round();
+      final inY = (by - outNy * 5).round();
+      final outX = (bx + outNx * 6).round();
+      final outY = (by + outNy * 6).round();
+      if (inX >= 0 &&
+          inX < w &&
+          inY >= 0 &&
+          inY < h &&
+          outX >= 0 &&
+          outX < w &&
+          outY >= 0 &&
+          outY < h) {
+        final inIdx = inY * w + inX;
+        final outIdx = outY * w + outX;
+        double sep = (smoothLuma[inIdx] - smoothLuma[outIdx]).abs().toDouble();
+        if (smoothBorder != null) {
+          final bSep = (smoothBorder[inIdx] - smoothBorder[outIdx]).abs().toDouble();
+          if (bSep > sep) sep = bSep;
+        }
+        innerOuterContrast += math.min(sep, 90.0);
+        contrastSamples++;
+      }
+    }
+  }
+
+  if (totalSamples == 0) return -1e9;
+  final avgEdge = edgeSupportSum / totalSamples;
+  final supportFrac = supportedSamples / totalSamples;
+  final avgSep = contrastSamples > 0 ? innerOuterContrast / contrastSamples : 0.0;
+
+  final aspect = quad.aspectRatioForSize(w, h);
+  final aspectScore = 8.0 * (1.0 - ((aspect - 1.62).abs() / 0.8).clamp(0.0, 1.0));
+  final area = quad.area;
+  final areaBonus = area >= 0.20 && area <= 0.88 ? 4.0 : 0.0;
+
+  return (avgEdge * supportFrac * 1.15) + (avgSep * 0.45) + aspectScore + areaBonus;
 }
 
 class CardStabilityTracker {
   CardStabilityTracker({
     this.stabilityThreshold = 3,
     this.maxCornerDelta = 0.08,
-    this.autoDetectDuration = const Duration(milliseconds: 650),
+    this.autoDetectDuration = Duration.zero,
   });
 
   final int stabilityThreshold;
@@ -342,10 +1408,14 @@ class CardStabilityTracker {
 
     _stableCount = math.min(stabilityThreshold, _stableCount + 1);
     final elapsedMs = timestamp.difference(_detectedSince!).inMilliseconds;
-    final totalMs = math.max(1, autoDetectDuration.inMilliseconds);
-    _progress = (elapsedMs / totalMs).clamp(0.0, 1.0);
+    final totalMs = autoDetectDuration.inMilliseconds;
+    if (totalMs > 0) {
+      _progress = (elapsedMs / totalMs).clamp(0.0, 1.0);
+    } else {
+      _progress = (_stableCount / math.max(1, stabilityThreshold)).clamp(0.0, 1.0);
+    }
 
-    if (elapsedMs >= totalMs) {
+    if (_stableCount >= stabilityThreshold && elapsedMs >= totalMs) {
       _progress = 1.0;
       return CardDetectionStatus.readyToCapture;
     }

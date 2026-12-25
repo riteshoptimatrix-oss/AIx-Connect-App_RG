@@ -16,6 +16,8 @@ import '../../../map/presentation/providers/map_provider.dart';
 import '../../../qr/presentation/screens/qr_scanner_page.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../data/models/scan_card_models.dart';
+import '../../services/card_image_processor.dart';
+import '../../services/on_device_card_ocr_service.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
 import '../widgets/card_side_picker_card.dart';
@@ -25,11 +27,13 @@ class ScanCardPage extends StatefulWidget {
     super.key,
     this.isActive = true,
     this.enableAutoCamera = true,
+    this.scanLaunchToken = 0,
     this.onOpenMapTab,
   });
 
   final bool isActive;
   final bool enableAutoCamera;
+  final int scanLaunchToken;
   final VoidCallback? onOpenMapTab;
 
   @override
@@ -54,15 +58,52 @@ class _ScanCardPageState extends State<ScanCardPage> {
   final TextEditingController _otherInfoController = TextEditingController();
   final List<TextEditingController> _phoneControllers = [];
 
-  bool _cameraPermissionGranted = false;
+  bool _isCameraRouteOpen = false;
+  bool _isProcessingImage = false;
 
   @override
   void initState() {
     super.initState();
+    OnDeviceCardOcrService.instance.warmUp();
     final existing = context.read<ScanCardProvider>().extractedResult;
     if (existing != null) {
       _populateFormFromOcr(existing);
     }
+    if (widget.isActive && widget.enableAutoCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _maybeAutoOpenCamera();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ScanCardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final activated = widget.isActive && !oldWidget.isActive;
+    final relaunched = widget.isActive &&
+        widget.scanLaunchToken != oldWidget.scanLaunchToken;
+    if ((activated || relaunched) && widget.enableAutoCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _maybeAutoOpenCamera();
+      });
+    }
+  }
+
+  void _maybeAutoOpenCamera() {
+    if (!mounted ||
+        !widget.isActive ||
+        !widget.enableAutoCamera ||
+        _isCameraRouteOpen ||
+        _isProcessingImage) {
+      return;
+    }
+    final provider = context.read<ScanCardProvider>();
+    if (provider.hasFrontImage ||
+        provider.extractedResult != null ||
+        provider.isScanning) {
+      return;
+    }
+    _openCameraScanner(isFront: true);
   }
 
   @override
@@ -107,98 +148,41 @@ class _ScanCardPageState extends State<ScanCardPage> {
     }
   }
 
-  Future<bool> _ensureCameraPermission() async {
-    if (_cameraPermissionGranted) {
-      return true;
-    }
-
-    final allowed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
-          children: [
-            Icon(
-              Icons.camera_alt_outlined,
-              color: AppColors.indigoPrimary,
-              size: 24,
-            ),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Camera Permission Required',
-                style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        ),
-        content: const Text(
-          'Allow AIx Connect to access your camera to detect and scan business cards? You can also upload images from your Gallery anytime.',
-          style: TextStyle(
-            fontSize: 14,
-            color: AppColors.textSecondary,
-            height: 1.45,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Deny'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.indigoPrimary,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Allow Camera'),
-          ),
-        ],
-      ),
-    );
-
-    if (allowed == true && mounted) {
-      setState(() {
-        _cameraPermissionGranted = true;
-      });
-      return true;
-    }
-
-    if (mounted) {
-      _showSnackBar(
-        'Camera permission denied. You can upload card images from Gallery.',
-        isError: true,
-      );
-    }
-    return false;
-  }
-
   Future<void> _openCameraScanner({required bool isFront}) async {
-    final permitted = await _ensureCameraPermission();
-    if (!permitted || !mounted) return;
-
+    if (_isCameraRouteOpen || !mounted) return;
+    _isCameraRouteOpen = true;
     final sideLabel = isFront ? 'Front Side' : 'Back Side';
 
-    final captured = await Navigator.of(context).push<_CapturedCardData>(
-      MaterialPageRoute<_CapturedCardData>(
-        fullscreenDialog: true,
-        builder: (routeContext) => _CameraCapturePage(
-          sideLabel: sideLabel,
-          onUseGallery: () {
-            Navigator.of(routeContext).pop();
-            _pickFromGallery(isFront: isFront);
-          },
+    try {
+      final captured = await Navigator.of(context).push<_CapturedCardData>(
+        MaterialPageRoute<_CapturedCardData>(
+          fullscreenDialog: true,
+          builder: (_) => _CameraCapturePage(
+            sideLabel: sideLabel,
+            picker: _picker,
+            maxImageBytes: _maxImageBytes,
+          ),
         ),
-      ),
-    );
+      );
 
-    if (captured == null || !mounted) return;
+      if (captured == null || !mounted) return;
 
-    final provider = context.read<ScanCardProvider>();
-    if (isFront) {
-      provider.setFrontImage(captured.bytes, captured.filename);
-    } else {
-      provider.setBackImage(captured.bytes, captured.filename);
+      final provider = context.read<ScanCardProvider>();
+      if (isFront) {
+        provider.setFrontImage(
+          captured.bytes,
+          captured.filename,
+          wasCropped: captured.wasCropped,
+        );
+      } else {
+        provider.setBackImage(
+          captured.bytes,
+          captured.filename,
+          wasCropped: captured.wasCropped,
+        );
+      }
+    } finally {
+      _isCameraRouteOpen = false;
     }
   }
 
@@ -206,32 +190,41 @@ class _ScanCardPageState extends State<ScanCardPage> {
     try {
       final XFile? file = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 92,
+        imageQuality: 95,
       );
       if (file == null || !mounted) return;
 
-      final bytes = await file.readAsBytes();
+      setState(() => _isProcessingImage = true);
+      final result = await _processGalleryFile(
+        file: file,
+        maxImageBytes: _maxImageBytes,
+      );
       if (!mounted) return;
+      setState(() => _isProcessingImage = false);
 
-      if (bytes.isEmpty) {
-        _showSnackBar('Selected image file is empty.', isError: true);
+      if (result.errorMessage != null) {
+        _showSnackBar(result.errorMessage!, isError: true);
         return;
       }
 
-      if (bytes.length > _maxImageBytes) {
-        _showSnackBar('Image exceeds the 10 MB size limit.', isError: true);
-        return;
-      }
-
+      final data = result.data!;
       final provider = context.read<ScanCardProvider>();
-      final filename = file.name.isNotEmpty ? file.name : 'card_image.jpg';
       if (isFront) {
-        provider.setFrontImage(bytes, filename);
+        provider.setFrontImage(
+          data.bytes,
+          data.filename,
+          wasCropped: data.wasCropped,
+        );
       } else {
-        provider.setBackImage(bytes, filename);
+        provider.setBackImage(
+          data.bytes,
+          data.filename,
+          wasCropped: data.wasCropped,
+        );
       }
     } catch (_) {
       if (!mounted) return;
+      setState(() => _isProcessingImage = false);
       _showSnackBar(
         'Could not load the selected image. Please try another file.',
         isError: true,
@@ -449,7 +442,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
                           isRequired: true,
                           imageBytes: provider.frontBytes,
                           filename: provider.frontFilename,
-                          isBusy: provider.isScanning || provider.isSaving,
+                          isBusy: provider.isScanning ||
+                              provider.isSaving ||
+                              _isProcessingImage,
                           showCameraButton: true,
                           onCameraTap: () => _openCameraScanner(isFront: true),
                           onGalleryTap: () => _pickFromGallery(isFront: true),
@@ -464,7 +459,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
                           isRequired: false,
                           imageBytes: provider.backBytes,
                           filename: provider.backFilename,
-                          isBusy: provider.isScanning || provider.isSaving,
+                          isBusy: provider.isScanning ||
+                              provider.isSaving ||
+                              _isProcessingImage,
                           showCameraButton: true,
                           onCameraTap: () => _openCameraScanner(isFront: false),
                           onGalleryTap: () => _pickFromGallery(isFront: false),
@@ -480,7 +477,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
                     isRequired: true,
                     imageBytes: provider.frontBytes,
                     filename: provider.frontFilename,
-                    isBusy: provider.isScanning || provider.isSaving,
+                    isBusy: provider.isScanning ||
+                        provider.isSaving ||
+                        _isProcessingImage,
                     showCameraButton: true,
                     onCameraTap: () => _openCameraScanner(isFront: true),
                     onGalleryTap: () => _pickFromGallery(isFront: true),
@@ -493,11 +492,35 @@ class _ScanCardPageState extends State<ScanCardPage> {
                     isRequired: false,
                     imageBytes: provider.backBytes,
                     filename: provider.backFilename,
-                    isBusy: provider.isScanning || provider.isSaving,
+                    isBusy: provider.isScanning ||
+                        provider.isSaving ||
+                        _isProcessingImage,
                     showCameraButton: true,
                     onCameraTap: () => _openCameraScanner(isFront: false),
                     onGalleryTap: () => _pickFromGallery(isFront: false),
                     onRemoveTap: provider.removeBackImage,
+                  ),
+                ],
+                if (_isProcessingImage) ...[
+                  const SizedBox(height: 12),
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        'Detecting & cropping card...',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -801,20 +824,74 @@ class _ScanStepIndicator extends StatelessWidget {
 }
 
 class _CapturedCardData {
-  const _CapturedCardData({required this.bytes, required this.filename});
+  const _CapturedCardData({
+    required this.bytes,
+    required this.filename,
+    this.wasCropped = false,
+  });
 
   final Uint8List bytes;
   final String filename;
+  final bool wasCropped;
+}
+
+class _GalleryProcessResult {
+  const _GalleryProcessResult({this.data, this.errorMessage});
+
+  final _CapturedCardData? data;
+  final String? errorMessage;
+}
+
+/// Shared image validation + 4-corner detection + perspective correction pipeline
+/// used identically by both Gallery selection and Camera capture.
+Future<_GalleryProcessResult> _processGalleryFile({
+  required XFile file,
+  required int maxImageBytes,
+}) async {
+  final bytes = await file.readAsBytes();
+  if (bytes.isEmpty) {
+    return const _GalleryProcessResult(
+      errorMessage: 'Selected image file is empty.',
+    );
+  }
+  if (bytes.length > maxImageBytes) {
+    return const _GalleryProcessResult(
+      errorMessage: 'Image exceeds the 10 MB size limit.',
+    );
+  }
+
+  final processed = await processCardImageAsync(bytes);
+  if (!processed.isValid) {
+    return _GalleryProcessResult(
+      errorMessage: processed.errorMessage ?? 'Unable to process selected card image.',
+    );
+  }
+
+  final baseName = file.name.isNotEmpty ? file.name : 'card_image.jpg';
+  final dotIdx = baseName.lastIndexOf('.');
+  final jpgName = dotIdx > 0
+      ? '${baseName.substring(0, dotIdx)}.jpg'
+      : '$baseName.jpg';
+
+  return _GalleryProcessResult(
+    data: _CapturedCardData(
+      bytes: processed.bytes,
+      filename: jpgName,
+      wasCropped: processed.wasCropped,
+    ),
+  );
 }
 
 class _CameraCapturePage extends StatefulWidget {
   const _CameraCapturePage({
     required this.sideLabel,
-    required this.onUseGallery,
+    required this.picker,
+    required this.maxImageBytes,
   });
 
   final String sideLabel;
-  final VoidCallback onUseGallery;
+  final ImagePicker picker;
+  final int maxImageBytes;
 
   @override
   State<_CameraCapturePage> createState() => _CameraCapturePageState();
@@ -822,6 +899,49 @@ class _CameraCapturePage extends StatefulWidget {
 
 class _CameraCapturePageState extends State<_CameraCapturePage> {
   bool _unavailable = false;
+  bool _isProcessingGallery = false;
+
+  Future<void> _pickAndProcessFromGallery() async {
+    if (_isProcessingGallery) return;
+    try {
+      final XFile? file = await widget.picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 95,
+      );
+      if (file == null || !mounted) return;
+
+      setState(() => _isProcessingGallery = true);
+      final result = await _processGalleryFile(
+        file: file,
+        maxImageBytes: widget.maxImageBytes,
+      );
+      if (!mounted) return;
+      setState(() => _isProcessingGallery = false);
+
+      if (result.errorMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.errorMessage!),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        return;
+      }
+
+      Navigator.of(context).pop(result.data);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isProcessingGallery = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not load the selected image. Please try another file.',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -831,10 +951,22 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
         backgroundColor: const Color(0xFF121626),
         foregroundColor: Colors.white,
         title: Text('Scan ${widget.sideLabel}'),
+        actions: [
+          TextButton.icon(
+            onPressed: _isProcessingGallery ? null : _pickAndProcessFromGallery,
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            icon: const Icon(Icons.photo_library_outlined, size: 19),
+            label: const Text('Gallery'),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: SafeArea(
-        child: _unavailable
-            ? Center(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_unavailable)
+              Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Column(
@@ -857,7 +989,9 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
                       ),
                       const SizedBox(height: 18),
                       ElevatedButton.icon(
-                        onPressed: widget.onUseGallery,
+                        onPressed: _isProcessingGallery
+                            ? null
+                            : _pickAndProcessFromGallery,
                         style: ElevatedButton.styleFrom(
                           minimumSize: const Size(0, 44),
                           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -869,20 +1003,25 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
                   ),
                 ),
               )
-            : Center(
+            else
+              Center(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: AutoCameraScannerWidget(
                     isActive: true,
-                    isProcessingOcr: false,
+                    isProcessingOcr: _isProcessingGallery,
                     sideLabel: widget.sideLabel,
-                    onCardCaptured: (bytes, filename) async {
+                    onCardCaptured: (bytes, filename, wasCropped) async {
                       if (!mounted) return;
                       Navigator.of(context).pop(
-                        _CapturedCardData(bytes: bytes, filename: filename),
+                        _CapturedCardData(
+                          bytes: bytes,
+                          filename: filename,
+                          wasCropped: wasCropped,
+                        ),
                       );
                     },
-                    onManualGalleryTap: widget.onUseGallery,
+                    onManualGalleryTap: _pickAndProcessFromGallery,
                     onCameraUnavailable: () {
                       if (mounted) {
                         setState(() => _unavailable = true);
@@ -891,6 +1030,31 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
                   ),
                 ),
               ),
+            if (_isProcessingGallery)
+              Container(
+                color: Colors.black.withValues(alpha: 0.65),
+                child: const Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                      SizedBox(height: 14),
+                      Text(
+                        'Detecting & cropping card...',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

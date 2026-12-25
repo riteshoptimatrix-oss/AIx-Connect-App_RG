@@ -12,7 +12,7 @@ from app.schemas.scan_card import (
     ScannedContactResponse,
     ScannedContactUpdate,
 )
-from app.services.card_cv_service import validate_and_preprocess_card_image
+from app.services.card_cv_service import validate_and_prepare_card_array
 from app.services.ocr_service import (
     extract_card_information,
     validate_and_read_image,
@@ -39,29 +39,34 @@ async def scan_business_card(
     front_image: UploadFile = File(...),
     back_image: Optional[UploadFile] = File(None),
     auto_crop: bool = Form(False),
+    front_already_cropped: bool = Form(False),
+    back_already_cropped: bool = Form(False),
     session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
 ) -> ScanCardExtractResponse:
     _ = session
     front_bytes, front_ext = await validate_and_read_image(front_image, "front_image")
-    front_bytes = validate_and_preprocess_card_image(front_bytes, auto_crop=auto_crop)
-    if auto_crop:
-        front_ext = ".png"
+    front_array = validate_and_prepare_card_array(
+        front_bytes,
+        auto_crop=auto_crop,
+        already_cropped=front_already_cropped,
+    )
 
-    back_bytes: Optional[bytes] = None
+    back_array = None
     back_ext: Optional[str] = None
     if back_image is not None and (back_image.filename or "").strip():
         back_bytes, back_ext = await validate_and_read_image(back_image, "back_image")
-        back_bytes = validate_and_preprocess_card_image(
-            back_bytes, auto_crop=auto_crop
+        back_array = validate_and_prepare_card_array(
+            back_bytes,
+            auto_crop=auto_crop,
+            already_cropped=back_already_cropped,
         )
-        if auto_crop:
-            back_ext = ".png"
 
     return await extract_card_information(
         front_bytes=front_bytes,
         front_ext=front_ext,
-        back_bytes=back_bytes,
         back_ext=back_ext,
+        front_array=front_array,
+        back_array=back_array,
     )
 
 

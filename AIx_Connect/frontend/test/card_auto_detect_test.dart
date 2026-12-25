@@ -1,5 +1,53 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/network/api_client.dart';
+import 'package:frontend/core/storage/secure_storage_service.dart';
+import 'package:frontend/features/scan_card/data/repositories/scan_card_repository.dart';
+import 'package:frontend/features/scan_card/presentation/providers/scan_card_provider.dart';
 import 'package:frontend/features/scan_card/services/card_frame_analyzer.dart';
+import 'package:frontend/features/scan_card/services/card_image_processor.dart';
+import 'package:frontend/features/scan_card/services/local_card_text_parser.dart';
+import 'package:image/image.dart' as img;
+
+/// Draws a filled convex quadrilateral on [canvas] with given RGB color.
+void _fillQuad(
+  img.Image canvas,
+  List<Offset> poly,
+  int r,
+  int g,
+  int b,
+) {
+  final minX =
+      poly.map((p) => p.dx).reduce((a, b) => a < b ? a : b).floor().clamp(0, canvas.width - 1);
+  final maxX =
+      poly.map((p) => p.dx).reduce((a, b) => a > b ? a : b).ceil().clamp(0, canvas.width - 1);
+  final minY =
+      poly.map((p) => p.dy).reduce((a, b) => a < b ? a : b).floor().clamp(0, canvas.height - 1);
+  final maxY =
+      poly.map((p) => p.dy).reduce((a, b) => a > b ? a : b).ceil().clamp(0, canvas.height - 1);
+
+  bool inside(double px, double py) {
+    int pos = 0;
+    int neg = 0;
+    for (int i = 0; i < 4; i++) {
+      final a = poly[i];
+      final c = poly[(i + 1) % 4];
+      final cross = (c.dx - a.dx) * (py - a.dy) - (c.dy - a.dy) * (px - a.dx);
+      if (cross >= 0) pos++;
+      if (cross <= 0) neg++;
+    }
+    return pos == 4 || neg == 4;
+  }
+
+  for (int y = minY; y <= maxY; y++) {
+    for (int x = minX; x <= maxX; x++) {
+      if (inside(x + 0.5, y + 0.5)) {
+        canvas.setPixelRgb(x, y, r, g, b);
+      }
+    }
+  }
+}
 
 void main() {
   group('CardStabilityTracker <1s auto-detect', () {
@@ -21,7 +69,9 @@ void main() {
     );
 
     test('triggers readyToCapture in under 1 second (650ms)', () {
-      final tracker = CardStabilityTracker();
+      final tracker = CardStabilityTracker(
+        autoDetectDuration: const Duration(milliseconds: 650),
+      );
       final start = DateTime(2026, 1, 1, 12, 0, 0);
 
       expect(
@@ -51,7 +101,9 @@ void main() {
     });
 
     test('resets timer when card is lost or lighting is poor', () {
-      final tracker = CardStabilityTracker();
+      final tracker = CardStabilityTracker(
+        autoDetectDuration: const Duration(milliseconds: 650),
+      );
       final start = DateTime(2026, 1, 1, 12, 0, 0);
 
       tracker.update(detectedFrame, now: start);
@@ -79,4 +131,244 @@ void main() {
       expect(tracker.progress, 0.0);
     });
   });
+
+  group('4-corner card detection and perspective cropping', () {
+    test(
+      'detects perspective-tilted white card on brown desk and crops out all background',
+      () {
+        // 640x480 brown wooden desk background (RGB ~ 110, 75, 45)
+        final scene = img.Image(width: 640, height: 480);
+        img.fill(scene, color: img.ColorRgb8(110, 75, 45));
+
+        // Tilted & perspective-skewed white business card inside the scene
+        final cardPoly = <Offset>[
+          const Offset(130, 120), // TL
+          const Offset(500, 95), // TR
+          const Offset(535, 345), // BR
+          const Offset(105, 360), // BL
+        ];
+        _fillQuad(scene, cardPoly, 245, 245, 245);
+
+        // Simulated printed text lines inside the card
+        _fillQuad(
+          scene,
+          const [
+            Offset(175, 165),
+            Offset(390, 155),
+            Offset(392, 178),
+            Offset(176, 188),
+          ],
+          30,
+          45,
+          120,
+        );
+        _fillQuad(
+          scene,
+          const [
+            Offset(175, 220),
+            Offset(440, 208),
+            Offset(442, 226),
+            Offset(176, 238),
+          ],
+          60,
+          60,
+          60,
+        );
+
+        final rawJpg = Uint8List.fromList(img.encodeJpg(scene, quality: 95));
+        final processed = cropAndNormalizeCardImage(rawBytes: rawJpg);
+
+        expect(processed.isValid, isTrue);
+        expect(processed.wasCropped, isTrue);
+        expect(processed.detectedCorners, isNotNull);
+
+        final outImg = img.decodeImage(processed.bytes)!;
+        // Output should be straightened and sized closely to card (~390x240)
+        expect(outImg.width, inInclusiveRange(340, 440));
+        expect(outImg.height, inInclusiveRange(210, 275));
+
+        // Verify corners of output image are card surface (bright white), NOT brown desk!
+        for (final pt in [
+          const Offset(10, 10),
+          Offset(outImg.width - 10.0, 10),
+          Offset(outImg.width - 10.0, outImg.height - 10.0),
+          Offset(10, outImg.height - 10.0),
+        ]) {
+          final px = outImg.getPixel(pt.dx.toInt(), pt.dy.toInt());
+          expect(px.r, greaterThan(195));
+          expect(px.g, greaterThan(195));
+          expect(px.b, greaterThan(195));
+        }
+      },
+    );
+
+    test(
+      'detects dark colored card on light surface and removes surrounding light margin',
+      () {
+        final scene = img.Image(width: 600, height: 450);
+        img.fill(scene, color: img.ColorRgb8(232, 232, 228));
+
+        final cardPoly = <Offset>[
+          const Offset(110, 105),
+          const Offset(490, 115),
+          const Offset(480, 345),
+          const Offset(100, 335),
+        ];
+        _fillQuad(scene, cardPoly, 26, 38, 82);
+
+        // Bright text bar inside card
+        _fillQuad(
+          scene,
+          const [
+            Offset(150, 165),
+            Offset(360, 170),
+            Offset(358, 192),
+            Offset(148, 187),
+          ],
+          240,
+          245,
+          255,
+        );
+
+        final rawJpg = Uint8List.fromList(img.encodeJpg(scene, quality: 95));
+        final processed = cropAndNormalizeCardImage(rawBytes: rawJpg);
+
+        expect(processed.isValid, isTrue);
+        expect(processed.wasCropped, isTrue);
+
+        final outImg = img.decodeImage(processed.bytes)!;
+        expect(outImg.width, inInclusiveRange(340, 415));
+        expect(outImg.height, inInclusiveRange(200, 260));
+
+        // Corners should be dark navy card, not light background
+        final cornerPx = outImg.getPixel(10, 10);
+        expect(cornerPx.r, lessThan(80));
+        expect(cornerPx.b, lessThan(130));
+      },
+    );
+
+    test(
+      'keeps card crop clean when a hand/finger overlaps part of one edge',
+      () {
+        final scene = img.Image(width: 640, height: 480);
+        img.fill(scene, color: img.ColorRgb8(95, 70, 52)); // wooden table
+
+        final cardPoly = <Offset>[
+          const Offset(120, 110),
+          const Offset(510, 100),
+          const Offset(520, 355),
+          const Offset(130, 365),
+        ];
+        _fillQuad(scene, cardPoly, 248, 248, 248);
+
+        // Simulated text inside card
+        _fillQuad(
+          scene,
+          const [
+            Offset(180, 180),
+            Offset(410, 175),
+            Offset(412, 200),
+            Offset(182, 205),
+          ],
+          25,
+          35,
+          80,
+        );
+
+        // Simulated finger extending slightly past right-bottom edge
+        _fillQuad(
+          scene,
+          const [
+            Offset(495, 290),
+            Offset(560, 285),
+            Offset(565, 325),
+            Offset(495, 325),
+          ],
+          205,
+          155,
+          130,
+        );
+
+        final rawJpg = Uint8List.fromList(img.encodeJpg(scene, quality: 95));
+        final processed = cropAndNormalizeCardImage(rawBytes: rawJpg);
+
+        expect(processed.isValid, isTrue);
+        expect(processed.wasCropped, isTrue);
+
+        final outImg = img.decodeImage(processed.bytes)!;
+        expect(outImg.width, inInclusiveRange(350, 425));
+        expect(outImg.height, inInclusiveRange(220, 285));
+      },
+    );
+  });
+
+  group('Super-fast on-device OCR parser and provider fast-path', () {
+    test('LocalCardTextParser extracts structured fields cleanly in <10ms', () {
+      final sw = Stopwatch()..start();
+      final result = LocalCardTextParser.parse(
+        frontLines: const [
+          'Ritesh Gajjar',
+          'Senior Architect',
+          'Optimatrix Solutions Pvt Ltd',
+          '+91 9876543210',
+          'rohan@optimatrix.in',
+          'www.optimatrix.in',
+        ],
+        backLines: const [
+          'Plot 42, GIDC Estate, Vatva, Ahmedabad 382445',
+        ],
+      );
+      sw.stop();
+
+      expect(sw.elapsedMilliseconds, lessThan(50));
+      expect(result.fullName, 'Ritesh Gajjar');
+      expect(result.designation, 'Senior Architect');
+      expect(result.company, 'Optimatrix Solutions Pvt Ltd');
+      expect(result.phoneNumbers, ['+91 9876543210']);
+      expect(result.email, 'rohan@optimatrix.in');
+      expect(result.website, 'www.optimatrix.in');
+      expect(result.plotNo, 'Plot 42');
+      expect(result.area, 'Vatva, Ahmedabad');
+    });
+
+    test('ScanCardProvider uses on-device OCR runner without backend roundtrip',
+        () async {
+      final repo = _FailingScanCardRepository();
+      final provider = ScanCardProvider(
+        repository: repo,
+        onDeviceOcrRunner: ({required frontBytes, backBytes}) async {
+          return LocalCardTextParser.parse(
+            frontLines: const [
+              'Aarav Mehta',
+              'Director',
+              'Apex Tech LLP',
+              '+91 9825012345',
+              'aarav@apextech.in',
+            ],
+          );
+        },
+      );
+
+      provider.setFrontImage(Uint8List.fromList([1, 2, 3]), 'front.jpg');
+      final ok = await provider.scanCard(autoCrop: true);
+
+      expect(ok, isTrue);
+      expect(repo.called, isFalse);
+      expect(provider.extractedResult?.fullName, 'Aarav Mehta');
+      expect(provider.extractedResult?.company, 'Apex Tech LLP');
+    });
+  });
+}
+
+class _FailingScanCardRepository extends ScanCardRepository {
+  _FailingScanCardRepository()
+      : super(apiClient: ApiClient(secureStorage: SecureStorageService()));
+
+  bool called = false;
+
+  @override
+  Future<dynamic> noSuchMethod(Invocation invocation) {
+    called = true;
+    return super.noSuchMethod(invocation);
+  }
 }

@@ -48,14 +48,20 @@ class LinuxWebcamScannerWidget extends StatefulWidget {
     required this.onCardCaptured,
     required this.onManualGalleryTap,
     required this.onCameraUnavailable,
+    this.processingLabel = 'Detecting & cropping card...',
   });
 
   final bool isActive;
   final bool isProcessingOcr;
   final String sideLabel;
-  final Future<void> Function(Uint8List bytes, String filename) onCardCaptured;
+  final Future<void> Function(
+    Uint8List bytes,
+    String filename,
+    bool wasCropped,
+  ) onCardCaptured;
   final VoidCallback onManualGalleryTap;
   final VoidCallback onCameraUnavailable;
+  final String processingLabel;
 
   @override
   State<LinuxWebcamScannerWidget> createState() =>
@@ -320,11 +326,13 @@ finally:
     final frame = _latestFrame;
     if (frame == null || _isCapturing || widget.isProcessingOcr) return;
 
-    _isCapturing = true;
+    setState(() {
+      _isCapturing = true;
+    });
     try {
-      final processed = cropAndNormalizeCardImage(
-        rawBytes: frame,
-        detectedCorners: autoTriggered ? _detectedCorners : null,
+      final processed = await processCardImageAsync(
+        frame,
+        hintCorners: autoTriggered ? _detectedCorners : null,
       );
       if (!processed.isValid) {
         if (mounted) {
@@ -344,10 +352,15 @@ finally:
       await widget.onCardCaptured(
         processed.bytes,
         '${widget.sideLabel.toLowerCase().replaceAll(' ', '_')}.jpg',
+        processed.wasCropped,
       );
     } finally {
-      _isCapturing = false;
       _stabilityTracker.reset();
+      if (mounted && !_isDisposed) {
+        setState(() {
+          _isCapturing = false;
+        });
+      }
     }
   }
 
@@ -423,6 +436,7 @@ finally:
                     autoDetectEnabled: _autoDetectEnabled,
                     autoDetectProgress: _autoDetectProgress,
                     remainingSeconds: _remainingSeconds,
+                    processingLabel: widget.processingLabel,
                   ),
                 ],
               ),

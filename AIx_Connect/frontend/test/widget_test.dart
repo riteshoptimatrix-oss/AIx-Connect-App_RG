@@ -240,6 +240,8 @@ class _TestScanCardRepository extends ScanCardRepository {
     Uint8List? backBytes,
     String? backFilename,
     bool autoCrop = false,
+    bool frontAlreadyCropped = false,
+    bool backAlreadyCropped = false,
   }) async {
     return const ScanCardExtractResult(
       fullName: 'Rohan Sharma',
@@ -756,8 +758,14 @@ void main() {
     );
     expect(find.text('Near Client'), findsOneWidget);
 
-    // Scan Card shows Smart OCR Scanner UI
+    // Tapping Scan Card in bottom nav opens Camera directly with Gallery option
     await tester.tap(find.text('Scan Card'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan Front Side'), findsOneWidget);
+    expect(find.text('Gallery'), findsOneWidget);
+
+    // Closing the camera page returns to Smart OCR Scanner UI
+    await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.text('Smart Business Card Scanner'), findsOneWidget);
     expect(find.text('Front Side of Business Card'), findsOneWidget);

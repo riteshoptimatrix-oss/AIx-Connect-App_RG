@@ -15,6 +15,7 @@ class AutoScannerOverlay extends StatelessWidget {
     this.autoDetectEnabled = true,
     this.autoDetectProgress = 0.0,
     this.remainingSeconds = 2,
+    this.processingLabel = 'Detecting & cropping card...',
   });
 
   final CardDetectionStatus status;
@@ -26,6 +27,7 @@ class AutoScannerOverlay extends StatelessWidget {
   final bool autoDetectEnabled;
   final double autoDetectProgress;
   final int remainingSeconds;
+  final String processingLabel;
 
   String get _statusText {
     if (isProcessing) {
@@ -149,17 +151,17 @@ class AutoScannerOverlay extends StatelessWidget {
         if (isProcessing)
           Container(
             color: Colors.black.withValues(alpha: 0.45),
-            child: const Center(
+            child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(
+                  const CircularProgressIndicator(
                     valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                   ),
-                  SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   Text(
-                    'Processing your card...',
-                    style: TextStyle(
+                    processingLabel,
+                    style: const TextStyle(
                       color: Colors.white,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -212,35 +214,72 @@ class _ScannerGuidePainter extends CustomPainter {
         ..strokeWidth = 1.2,
     );
 
-    // Corner brackets (use detected corners if present, otherwise guide rect)
-    final rect = detectedCorners != null
-        ? Rect.fromLTRB(
-            detectedCorners!.boundingRect.left * size.width,
-            detectedCorners!.boundingRect.top * size.height,
-            detectedCorners!.boundingRect.right * size.width,
-            detectedCorners!.boundingRect.bottom * size.height,
-          )
-        : guideRect;
+    // Corner brackets / live 4-corner quadrilateral polygon
+    if (detectedCorners != null) {
+      final tl = Offset(
+        detectedCorners!.topLeft.dx * size.width,
+        detectedCorners!.topLeft.dy * size.height,
+      );
+      final tr = Offset(
+        detectedCorners!.topRight.dx * size.width,
+        detectedCorners!.topRight.dy * size.height,
+      );
+      final br = Offset(
+        detectedCorners!.bottomRight.dx * size.width,
+        detectedCorners!.bottomRight.dy * size.height,
+      );
+      final bl = Offset(
+        detectedCorners!.bottomLeft.dx * size.width,
+        detectedCorners!.bottomLeft.dy * size.height,
+      );
 
-    final cornerPaint = Paint()
-      ..color = frameColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.5
-      ..strokeCap = StrokeCap.round;
+      final quadPath = Path()
+        ..moveTo(tl.dx, tl.dy)
+        ..lineTo(tr.dx, tr.dy)
+        ..lineTo(br.dx, br.dy)
+        ..lineTo(bl.dx, bl.dy)
+        ..close();
 
-    const len = 24.0;
-    // Top-left
-    canvas.drawLine(rect.topLeft, rect.topLeft + const Offset(len, 0), cornerPaint);
-    canvas.drawLine(rect.topLeft, rect.topLeft + const Offset(0, len), cornerPaint);
-    // Top-right
-    canvas.drawLine(rect.topRight, rect.topRight + const Offset(-len, 0), cornerPaint);
-    canvas.drawLine(rect.topRight, rect.topRight + const Offset(0, len), cornerPaint);
-    // Bottom-left
-    canvas.drawLine(rect.bottomLeft, rect.bottomLeft + const Offset(len, 0), cornerPaint);
-    canvas.drawLine(rect.bottomLeft, rect.bottomLeft + const Offset(0, -len), cornerPaint);
-    // Bottom-right
-    canvas.drawLine(rect.bottomRight, rect.bottomRight + const Offset(-len, 0), cornerPaint);
-    canvas.drawLine(rect.bottomRight, rect.bottomRight + const Offset(0, -len), cornerPaint);
+      canvas.drawPath(
+        quadPath,
+        Paint()
+          ..color = frameColor.withValues(alpha: 0.14)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        quadPath,
+        Paint()
+          ..color = frameColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.0
+          ..strokeJoin = StrokeJoin.round,
+      );
+
+      final dotPaint = Paint()..color = frameColor;
+      for (final corner in [tl, tr, br, bl]) {
+        canvas.drawCircle(corner, 5.5, dotPaint);
+      }
+    } else {
+      final cornerPaint = Paint()
+        ..color = frameColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round;
+
+      const len = 24.0;
+      // Top-left
+      canvas.drawLine(guideRect.topLeft, guideRect.topLeft + const Offset(len, 0), cornerPaint);
+      canvas.drawLine(guideRect.topLeft, guideRect.topLeft + const Offset(0, len), cornerPaint);
+      // Top-right
+      canvas.drawLine(guideRect.topRight, guideRect.topRight + const Offset(-len, 0), cornerPaint);
+      canvas.drawLine(guideRect.topRight, guideRect.topRight + const Offset(0, len), cornerPaint);
+      // Bottom-left
+      canvas.drawLine(guideRect.bottomLeft, guideRect.bottomLeft + const Offset(len, 0), cornerPaint);
+      canvas.drawLine(guideRect.bottomLeft, guideRect.bottomLeft + const Offset(0, -len), cornerPaint);
+      // Bottom-right
+      canvas.drawLine(guideRect.bottomRight, guideRect.bottomRight + const Offset(-len, 0), cornerPaint);
+      canvas.drawLine(guideRect.bottomRight, guideRect.bottomRight + const Offset(0, -len), cornerPaint);
+    }
   }
 
   @override
