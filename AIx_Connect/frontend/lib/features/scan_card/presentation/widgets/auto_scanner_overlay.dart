@@ -12,6 +12,9 @@ class AutoScannerOverlay extends StatelessWidget {
     required this.isProcessing,
     required this.sideLabel,
     this.detectedCorners,
+    this.autoDetectEnabled = true,
+    this.autoDetectProgress = 0.0,
+    this.remainingSeconds = 2,
   });
 
   final CardDetectionStatus status;
@@ -20,22 +23,27 @@ class AutoScannerOverlay extends StatelessWidget {
   final bool isProcessing;
   final String sideLabel;
   final CardCorners? detectedCorners;
+  final bool autoDetectEnabled;
+  final double autoDetectProgress;
+  final int remainingSeconds;
 
   String get _statusText {
     if (isProcessing) {
       return 'Processing your card...';
     }
+    if (!autoDetectEnabled) {
+      return 'Auto-detect paused • Tap Manual Capture';
+    }
     switch (status) {
       case CardDetectionStatus.searching:
-        return 'Position your business card inside the frame.';
+        return 'Hold card in frame • Auto-detects <1s';
       case CardDetectionStatus.lowLight:
         return 'Improve lighting for clearer detection.';
       case CardDetectionStatus.blurry:
         return 'Please hold the card steady.';
       case CardDetectionStatus.detected:
-        return 'Card detected.';
       case CardDetectionStatus.stabilizing:
-        return 'Hold steady...';
+        return 'Card detected • Capturing...';
       case CardDetectionStatus.readyToCapture:
         return 'Capturing automatically...';
     }
@@ -112,28 +120,27 @@ class AutoScannerOverlay extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!isProcessing &&
+              if (autoDetectEnabled &&
+                  !isProcessing &&
                   (status == CardDetectionStatus.detected ||
                       status == CardDetectionStatus.stabilizing ||
                       status == CardDetectionStatus.readyToCapture)) ...[
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(stabilityThreshold, (index) {
-                    final active = index < stableCount;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: active ? 18 : 8,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: active
+                SizedBox(
+                  width: 170,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: autoDetectProgress.clamp(0.0, 1.0),
+                      minHeight: 6,
+                      backgroundColor: Colors.white.withValues(alpha: 0.25),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        status == CardDetectionStatus.readyToCapture
                             ? AppColors.success
-                            : Colors.white.withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(4),
+                            : AppColors.ceruleanAccent,
                       ),
-                    );
-                  }),
+                    ),
+                  ),
                 ),
               ],
             ],

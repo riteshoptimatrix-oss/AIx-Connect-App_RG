@@ -150,11 +150,13 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
   final lapMean = lapCount > 0 ? lapSum / lapCount : 0.0;
   final sharpnessScore =
       lapCount > 0 ? math.max(0.0, (lapSumSq / lapCount) - lapMean * lapMean) : 0.0;
-  final isSharp = sharpnessScore >= 65.0;
+  final isSharp = sharpnessScore >= 45.0;
 
   // Sobel edge projections to locate rectangular business card boundary
   final rowEnergy = Float64List(targetH);
   final colEnergy = Float64List(targetW);
+  int centralEdgePixels = 0;
+  const centralArea = (targetH - 32) * (targetW - 32);
 
   for (int y = 2; y < targetH - 2; y++) {
     for (int x = 2; x < targetW - 2; x++) {
@@ -165,6 +167,13 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
       if (mag > 42) {
         rowEnergy[y] += gy;
         colEnergy[x] += gx;
+      }
+      if (mag > 35 &&
+          y >= 16 &&
+          y < targetH - 16 &&
+          x >= 16 &&
+          x < targetW - 16) {
+        centralEdgePixels++;
       }
     }
   }
@@ -177,8 +186,12 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
       _findStrongestPeak(colEnergy, (targetW * 0.62).round(), targetW - 5);
 
   if (top == null || bottom == null || left == null || right == null) {
+    final centralEdgeRatio =
+        centralArea > 0 ? centralEdgePixels / centralArea : 0.0;
+    final hasCentralCardContent =
+        isWellLit && isSharp && centralEdgeRatio >= 0.03;
     return FrameAnalysisResult(
-      cardDetected: false,
+      cardDetected: hasCentralCardContent,
       isSharp: isSharp,
       isWellLit: isWellLit,
       sharpnessScore: sharpnessScore,
@@ -201,8 +214,12 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
       areaRatio >= 0.22 && areaRatio <= 0.90 && aspectRatio >= 1.25 && aspectRatio <= 2.15;
 
   if (!validGeometry) {
+    final centralEdgeRatio =
+        centralArea > 0 ? centralEdgePixels / centralArea : 0.0;
+    final hasCentralCardContent =
+        isWellLit && isSharp && centralEdgeRatio >= 0.03;
     return FrameAnalysisResult(
-      cardDetected: false,
+      cardDetected: hasCentralCardContent,
       isSharp: isSharp,
       isWellLit: isWellLit,
       sharpnessScore: sharpnessScore,
@@ -250,29 +267,50 @@ int? _findStrongestPeak(Float64List energy, int start, int end) {
 
 class CardStabilityTracker {
   CardStabilityTracker({
-    this.stabilityThreshold = 4,
-    this.maxCornerDelta = 0.04,
+    this.stabilityThreshold = 3,
+    this.maxCornerDelta = 0.08,
+    this.autoDetectDuration = const Duration(milliseconds: 650),
   });
 
   final int stabilityThreshold;
   final double maxCornerDelta;
+  final Duration autoDetectDuration;
 
   CardCorners? _previousCorners;
+  DateTime? _detectedSince;
   int _stableCount = 0;
+  double _progress = 0.0;
 
   int get stableCount => _stableCount;
+  double get progress => _progress;
+
+  int get remainingSeconds {
+    if (_detectedSince == null) {
+      return (autoDetectDuration.inMilliseconds / 1000).ceil();
+    }
+    final remainingMs =
+        ((1.0 - _progress) * autoDetectDuration.inMilliseconds).round();
+    return (remainingMs / 1000).ceil().clamp(0, 9);
+  }
 
   void reset() {
     _previousCorners = null;
+    _detectedSince = null;
     _stableCount = 0;
+    _progress = 0.0;
   }
 
-  CardDetectionStatus update(FrameAnalysisResult analysis) {
+  CardDetectionStatus update(
+    FrameAnalysisResult analysis, {
+    DateTime? now,
+  }) {
+    final timestamp = now ?? DateTime.now();
+
     if (!analysis.isWellLit) {
       reset();
       return CardDetectionStatus.lowLight;
     }
-    if (!analysis.cardDetected || analysis.corners == null) {
+    if (!analysis.cardDetected) {
       reset();
       return CardDetectionStatus.searching;
     }
@@ -281,23 +319,34 @@ class CardStabilityTracker {
       return CardDetectionStatus.blurry;
     }
 
-    final current = analysis.corners!;
-    if (_previousCorners == null) {
+    final current = analysis.corners;
+    if (current != null && _previousCorners != null) {
+      final delta = current.maxDeltaFrom(_previousCorners!);
       _previousCorners = current;
+      if (delta > maxCornerDelta * 1.8) {
+        _detectedSince = timestamp;
+        _stableCount = 1;
+        _progress = 0.0;
+        return CardDetectionStatus.detected;
+      }
+    } else {
+      _previousCorners = current;
+    }
+
+    if (_detectedSince == null) {
+      _detectedSince = timestamp;
       _stableCount = 1;
+      _progress = 0.0;
       return CardDetectionStatus.detected;
     }
 
-    final delta = current.maxDeltaFrom(_previousCorners!);
-    _previousCorners = current;
+    _stableCount = math.min(stabilityThreshold, _stableCount + 1);
+    final elapsedMs = timestamp.difference(_detectedSince!).inMilliseconds;
+    final totalMs = math.max(1, autoDetectDuration.inMilliseconds);
+    _progress = (elapsedMs / totalMs).clamp(0.0, 1.0);
 
-    if (delta <= maxCornerDelta) {
-      _stableCount++;
-    } else {
-      _stableCount = 1;
-    }
-
-    if (_stableCount >= stabilityThreshold) {
+    if (elapsedMs >= totalMs) {
+      _progress = 1.0;
       return CardDetectionStatus.readyToCapture;
     }
     return CardDetectionStatus.stabilizing;

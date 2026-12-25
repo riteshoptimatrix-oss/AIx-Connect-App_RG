@@ -97,8 +97,9 @@ finally:
 ''';
 
   final CardStabilityTracker _stabilityTracker = CardStabilityTracker(
-    stabilityThreshold: 4,
-    maxCornerDelta: 0.04,
+    stabilityThreshold: 3,
+    maxCornerDelta: 0.08,
+    autoDetectDuration: const Duration(milliseconds: 650),
   );
 
   Process? _process;
@@ -110,11 +111,14 @@ finally:
   bool _isDisposed = false;
   bool _isAnalyzing = false;
   bool _isCapturing = false;
+  bool _autoDetectEnabled = true;
   DateTime _lastAnalyzedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   CardDetectionStatus _detectionStatus = CardDetectionStatus.searching;
   CardCorners? _detectedCorners;
   int _stableCount = 0;
+  double _autoDetectProgress = 0.0;
+  int _remainingSeconds = 2;
 
   @override
   void initState() {
@@ -254,8 +258,21 @@ finally:
     }
   }
 
+  void _toggleAutoDetect() {
+    setState(() {
+      _autoDetectEnabled = !_autoDetectEnabled;
+      _stabilityTracker.reset();
+      _detectionStatus = CardDetectionStatus.searching;
+      _detectedCorners = null;
+      _stableCount = 0;
+      _autoDetectProgress = 0.0;
+      _remainingSeconds = 2;
+    });
+  }
+
   Future<void> _maybeAnalyzeFrame(Uint8List jpegBytes) async {
     if (!widget.isActive ||
+        !_autoDetectEnabled ||
         widget.isProcessingOcr ||
         _isCapturing ||
         _isAnalyzing ||
@@ -264,7 +281,7 @@ finally:
     }
 
     final now = DateTime.now();
-    if (now.difference(_lastAnalyzedAt).inMilliseconds < 250) {
+    if (now.difference(_lastAnalyzedAt).inMilliseconds < 120) {
       return;
     }
     _lastAnalyzedAt = now;
@@ -272,7 +289,11 @@ finally:
 
     try {
       final result = await compute(_analyzeJpegFrame, jpegBytes);
-      if (!mounted || _isDisposed || _isCapturing || widget.isProcessingOcr) {
+      if (!mounted ||
+          _isDisposed ||
+          _isCapturing ||
+          !_autoDetectEnabled ||
+          widget.isProcessingOcr) {
         return;
       }
 
@@ -281,6 +302,8 @@ finally:
         _detectionStatus = nextStatus;
         _detectedCorners = result.corners;
         _stableCount = _stabilityTracker.stableCount;
+        _autoDetectProgress = _stabilityTracker.progress;
+        _remainingSeconds = _stabilityTracker.remainingSeconds;
       });
 
       if (nextStatus == CardDetectionStatus.readyToCapture) {
@@ -397,6 +420,9 @@ finally:
                     isProcessing: widget.isProcessingOcr || _isCapturing,
                     sideLabel: widget.sideLabel,
                     detectedCorners: _detectedCorners,
+                    autoDetectEnabled: _autoDetectEnabled,
+                    autoDetectProgress: _autoDetectProgress,
+                    remainingSeconds: _remainingSeconds,
                   ),
                 ],
               ),
@@ -422,6 +448,28 @@ finally:
                     ),
                     icon: const Icon(Icons.photo_library_outlined, size: 18),
                     label: const Text('Gallery'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: widget.isProcessingOcr || _isCapturing
+                        ? null
+                        : _toggleAutoDetect,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _autoDetectEnabled
+                          ? AppColors.success
+                          : Colors.white70,
+                      side: BorderSide(
+                        color: _autoDetectEnabled
+                            ? AppColors.success.withValues(alpha: 0.7)
+                            : Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    icon: Icon(
+                      _autoDetectEnabled
+                          ? Icons.auto_awesome_rounded
+                          : Icons.pause_circle_outline_rounded,
+                      size: 18,
+                    ),
+                    label: Text(_autoDetectEnabled ? 'Auto <1s: ON' : 'Auto <1s: OFF'),
                   ),
                   ElevatedButton.icon(
                     onPressed: widget.isProcessingOcr || _isCapturing

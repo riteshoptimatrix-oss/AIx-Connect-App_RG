@@ -37,8 +37,9 @@ class AutoCameraScannerWidget extends StatefulWidget {
 class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     with WidgetsBindingObserver {
   final CardStabilityTracker _stabilityTracker = CardStabilityTracker(
-    stabilityThreshold: 4,
-    maxCornerDelta: 0.04,
+    stabilityThreshold: 3,
+    maxCornerDelta: 0.08,
+    autoDetectDuration: const Duration(milliseconds: 650),
   );
 
   CameraController? _controller;
@@ -46,12 +47,19 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
   bool _isDisposed = false;
   bool _isAnalyzingFrame = false;
   bool _isCapturing = false;
+  bool _autoDetectEnabled = true;
+  bool _receivedStreamFrame = false;
+  Timer? _fallbackStreamCheckTimer;
+  Timer? _fallbackAutoCaptureTimer;
+  DateTime? _fallbackStartedAt;
   String? _permissionError;
   DateTime _lastAnalyzedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   CardDetectionStatus _detectionStatus = CardDetectionStatus.searching;
   CardCorners? _detectedCorners;
   int _stableCount = 0;
+  double _autoDetectProgress = 0.0;
+  int _remainingSeconds = 2;
 
   @override
   void initState() {
@@ -159,17 +167,105 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       return;
     }
 
+    _receivedStreamFrame = false;
+    _cancelFallbackTimers();
+
     try {
       await controller.startImageStream((CameraImage image) {
+        _receivedStreamFrame = true;
+        _fallbackAutoCaptureTimer?.cancel();
         _processCameraFrame(image);
       });
     } catch (_) {
-      // Some platforms/webcams may not support startImageStream; manual capture remains active.
+      // Some platforms/webcams may not support startImageStream; fallback timer handles 2s auto-detect.
+    }
+
+    if (_autoDetectEnabled) {
+      _fallbackStreamCheckTimer = Timer(const Duration(milliseconds: 350), () {
+        if (!mounted ||
+            _isDisposed ||
+            _receivedStreamFrame ||
+            !_autoDetectEnabled ||
+            _isCapturing ||
+            widget.isProcessingOcr) {
+          return;
+        }
+        _startFallbackAutoCaptureTimer();
+      });
+    }
+  }
+
+  void _startFallbackAutoCaptureTimer() {
+    _fallbackAutoCaptureTimer?.cancel();
+    _fallbackStartedAt = DateTime.now();
+    setState(() {
+      _detectionStatus = CardDetectionStatus.stabilizing;
+      _autoDetectProgress = 0.0;
+      _remainingSeconds = 1;
+    });
+
+    _fallbackAutoCaptureTimer = Timer.periodic(
+      const Duration(milliseconds: 60),
+      (timer) {
+        if (!mounted ||
+            _isDisposed ||
+            !_autoDetectEnabled ||
+            _isCapturing ||
+            widget.isProcessingOcr) {
+          timer.cancel();
+          return;
+        }
+        final elapsedMs =
+            DateTime.now().difference(_fallbackStartedAt!).inMilliseconds;
+        final progress = (elapsedMs / 650).clamp(0.0, 1.0);
+        final remaining = ((650 - elapsedMs) / 1000).ceil().clamp(0, 1);
+
+        if (elapsedMs >= 650) {
+          timer.cancel();
+          setState(() {
+            _detectionStatus = CardDetectionStatus.readyToCapture;
+            _autoDetectProgress = 1.0;
+            _remainingSeconds = 0;
+          });
+          _captureAndSubmit(autoTriggered: true);
+        } else {
+          setState(() {
+            _detectionStatus = CardDetectionStatus.stabilizing;
+            _autoDetectProgress = progress;
+            _remainingSeconds = remaining;
+          });
+        }
+      },
+    );
+  }
+
+  void _cancelFallbackTimers() {
+    _fallbackStreamCheckTimer?.cancel();
+    _fallbackStreamCheckTimer = null;
+    _fallbackAutoCaptureTimer?.cancel();
+    _fallbackAutoCaptureTimer = null;
+    _fallbackStartedAt = null;
+  }
+
+  void _toggleAutoDetect() {
+    setState(() {
+      _autoDetectEnabled = !_autoDetectEnabled;
+      _stabilityTracker.reset();
+      _detectionStatus = CardDetectionStatus.searching;
+      _detectedCorners = null;
+      _stableCount = 0;
+      _autoDetectProgress = 0.0;
+      _remainingSeconds = 2;
+    });
+    _cancelFallbackTimers();
+    if (_autoDetectEnabled && !_receivedStreamFrame && _controller != null) {
+      _startFallbackAutoCaptureTimer();
     }
   }
 
   Future<void> _processCameraFrame(CameraImage image) async {
     if (!widget.isActive ||
+        !_autoDetectEnabled ||
         widget.isProcessingOcr ||
         _isCapturing ||
         _isAnalyzingFrame ||
@@ -178,7 +274,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     }
 
     final now = DateTime.now();
-    if (now.difference(_lastAnalyzedAt).inMilliseconds < 250) {
+    if (now.difference(_lastAnalyzedAt).inMilliseconds < 120) {
       return;
     }
     _lastAnalyzedAt = now;
@@ -197,7 +293,11 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         ),
       );
 
-      if (!mounted || _isDisposed || _isCapturing || widget.isProcessingOcr) {
+      if (!mounted ||
+          _isDisposed ||
+          _isCapturing ||
+          !_autoDetectEnabled ||
+          widget.isProcessingOcr) {
         return;
       }
 
@@ -206,6 +306,8 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         _detectionStatus = nextStatus;
         _detectedCorners = result.corners;
         _stableCount = _stabilityTracker.stableCount;
+        _autoDetectProgress = _stabilityTracker.progress;
+        _remainingSeconds = _stabilityTracker.remainingSeconds;
       });
 
       if (nextStatus == CardDetectionStatus.readyToCapture) {
@@ -282,6 +384,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
   }
 
   Future<void> _disposeCamera() async {
+    _cancelFallbackTimers();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -415,6 +518,9 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                     isProcessing: widget.isProcessingOcr || _isCapturing,
                     sideLabel: widget.sideLabel,
                     detectedCorners: _detectedCorners,
+                    autoDetectEnabled: _autoDetectEnabled,
+                    autoDetectProgress: _autoDetectProgress,
+                    remainingSeconds: _remainingSeconds,
                   ),
                 ],
               ),
@@ -440,6 +546,28 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
                     ),
                     icon: const Icon(Icons.photo_library_outlined, size: 18),
                     label: const Text('Gallery'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: widget.isProcessingOcr || _isCapturing
+                        ? null
+                        : _toggleAutoDetect,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _autoDetectEnabled
+                          ? AppColors.success
+                          : Colors.white70,
+                      side: BorderSide(
+                        color: _autoDetectEnabled
+                            ? AppColors.success.withValues(alpha: 0.7)
+                            : Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    icon: Icon(
+                      _autoDetectEnabled
+                          ? Icons.auto_awesome_rounded
+                          : Icons.pause_circle_outline_rounded,
+                      size: 18,
+                    ),
+                    label: Text(_autoDetectEnabled ? 'Auto <1s: ON' : 'Auto <1s: OFF'),
                   ),
                   ElevatedButton.icon(
                     onPressed: widget.isProcessingOcr || _isCapturing
