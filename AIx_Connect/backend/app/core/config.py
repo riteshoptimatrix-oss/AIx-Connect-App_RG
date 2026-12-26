@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
+    PORT: int = 9999
     PUBLIC_APP_BASE_URL: str = "https://aix-connect-app-rg.onrender.com"
 
     MONGODB_URL: str = Field(..., min_length=1)

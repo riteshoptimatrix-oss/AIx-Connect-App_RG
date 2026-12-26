@@ -1,1 +1,5 @@
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+#!/usr/bin/env bash
+set -euo pipefail
+
+PORT="${PORT:-9999}"
+exec uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
