@@ -406,6 +406,8 @@ void main() {
 
   group('Super-fast on-device OCR parser and provider fast-path', () {
     test('LocalCardTextParser extracts structured fields cleanly in <10ms', () {
+      // Warm up static RegExps before measuring parse latency
+      LocalCardTextParser.parse(frontLines: const ['Warmup']);
       final sw = Stopwatch()..start();
       final result = LocalCardTextParser.parse(
         frontLines: const [

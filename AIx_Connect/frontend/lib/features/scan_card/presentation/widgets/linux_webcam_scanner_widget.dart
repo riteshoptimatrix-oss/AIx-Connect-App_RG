@@ -105,9 +105,9 @@ finally:
 ''';
 
   final CardStabilityTracker _stabilityTracker = CardStabilityTracker(
-    stabilityThreshold: 3,
-    maxCornerDelta: 0.08,
-    autoDetectDuration: const Duration(milliseconds: 650),
+    stabilityThreshold: 2,
+    maxCornerDelta: 0.09,
+    autoDetectDuration: const Duration(milliseconds: 250),
   );
 
   Process? _process;
@@ -289,7 +289,7 @@ finally:
     }
 
     final now = DateTime.now();
-    if (now.difference(_lastAnalyzedAt).inMilliseconds < 120) {
+    if (now.difference(_lastAnalyzedAt).inMilliseconds < 80) {
       return;
     }
     _lastAnalyzedAt = now;

@@ -45,9 +45,9 @@ class AutoCameraScannerWidget extends StatefulWidget {
 class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     with WidgetsBindingObserver {
   final CardStabilityTracker _stabilityTracker = CardStabilityTracker(
-    stabilityThreshold: 3,
-    maxCornerDelta: 0.08,
-    autoDetectDuration: const Duration(milliseconds: 650),
+    stabilityThreshold: 2,
+    maxCornerDelta: 0.09,
+    autoDetectDuration: const Duration(milliseconds: 250),
   );
 
   CameraController? _controller;
@@ -287,7 +287,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     }
 
     final now = DateTime.now();
-    if (now.difference(_lastAnalyzedAt).inMilliseconds < 120) {
+    if (now.difference(_lastAnalyzedAt).inMilliseconds < 80) {
       return;
     }
     _lastAnalyzedAt = now;
