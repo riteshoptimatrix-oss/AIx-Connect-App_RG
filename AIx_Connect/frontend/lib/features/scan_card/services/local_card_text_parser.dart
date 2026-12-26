@@ -7,7 +7,7 @@ class LocalCardTextParser {
     r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}',
   );
   static final RegExp _urlRe = RegExp(
-    r'(?:https?://)?(?:www\.)?[A-Za-z0-9\-]+\.[A-Za-z]{2,}(?:/[^\s,;]*)?',
+    r'(?:https?://)?(?:www\.)?[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}(?:/[^\s,;]*)?',
     caseSensitive: false,
   );
   static final RegExp _phoneRe = RegExp(
@@ -88,6 +88,7 @@ class LocalCardTextParser {
   static const List<String> _companyKeywords = [
     'pvt',
     'ltd',
+    'limited',
     'llc',
     'inc',
     'corp',
@@ -122,6 +123,41 @@ class LocalCardTextParser {
     'textiles',
     'plastics',
     'engineering',
+    'furniture',
+    'furnitures',
+    'hardware',
+    'electronics',
+    'jewellers',
+    'builders',
+    'developers',
+    'motors',
+    'automobiles',
+    'logistics',
+    'hospitality',
+    'foods',
+  ];
+
+  static const List<String> _strongCompanySuffixes = [
+    'pvt',
+    'ltd',
+    'limited',
+    'llc',
+    'inc',
+    'corp',
+    'llp',
+    'enterprises',
+    'industries',
+    'furniture',
+    'furnitures',
+    'solutions',
+    'technologies',
+    'associates',
+    'consultancy',
+    'traders',
+    'exports',
+    'imports',
+    'builders',
+    'developers',
   ];
 
   static const List<String> _addressKeywords = [
@@ -135,10 +171,21 @@ class LocalCardTextParser {
     'flr',
     'suite',
     'plot',
+    'shop',
+    'flat',
+    'shed',
+    'gala',
+    'survey',
     'sector',
     'block',
     'phase',
+    'part',
     'nagar',
+    'village',
+    'society',
+    'residency',
+    'apartments',
+    'arcade',
     'park',
     'plaza',
     'tower',
@@ -152,6 +199,33 @@ class LocalCardTextParser {
     'pin',
     'gidc',
     'estate',
+    'marg',
+    'chowk',
+    'highway',
+    'circle',
+    'cross',
+    'lane',
+    'ahmedabad',
+    'surat',
+    'vadodara',
+    'rajkot',
+    'gandhinagar',
+    'mumbai',
+    'pune',
+    'delhi',
+    'noida',
+    'gurugram',
+    'gurgaon',
+    'bengaluru',
+    'bangalore',
+    'hyderabad',
+    'chennai',
+    'kolkata',
+    'jaipur',
+    'indore',
+    'chandigarh',
+    'lucknow',
+    'nagpur',
     'india',
     'usa',
     'uk',
@@ -321,12 +395,14 @@ class LocalCardTextParser {
     final remainingLines = <String>[];
 
     for (final raw in allLines) {
-      final cleanedLine = raw.trim().split(RegExp(r'\s+')).join(' ');
+      var cleanedLine = raw.trim().split(RegExp(r'\s+')).join(' ');
       if (cleanedLine.isEmpty) continue;
 
+      // Normalize accidental OCR spaces around '@' in email addresses
+      final emailNormalized = cleanedLine.replaceAll(RegExp(r'\s*@\s*'), '@');
       var lineConsumed = false;
 
-      for (final match in _emailRe.allMatches(cleanedLine)) {
+      for (final match in _emailRe.allMatches(emailNormalized)) {
         final email = match.group(0)!.toLowerCase();
         if (seenEmails.add(email)) {
           emails.add(email);
@@ -334,7 +410,7 @@ class LocalCardTextParser {
         lineConsumed = true;
       }
 
-      final lineWithoutEmails = cleanedLine.replaceAll(_emailRe, ' ');
+      final lineWithoutEmails = emailNormalized.replaceAll(_emailRe, ' ');
       for (final match in _urlRe.allMatches(lineWithoutEmails)) {
         final candidate =
             match.group(0)!.replaceAll(RegExp(r'[.,;)]+$'), '');
@@ -374,18 +450,87 @@ class LocalCardTextParser {
     final addressParts = <String>[];
     final otherParts = <String>[];
     final unmatchedLines = <String>[];
+    var inAddressBlock = false;
+    var expectCompanyNext = false;
 
     for (final line in remainingLines) {
-      final normalizedLine = _splitCamelCase(line);
-      final lower = normalizedLine.toLowerCase();
+      var normalizedLine = _splitCamelCase(line);
+      var lower = normalizedLine.toLowerCase();
+
+      // Handle explicit label prefixes like "Address:" or "Deputed at:"
+      if (RegExp(r'^address\s*[:\-]?\s*$', caseSensitive: false)
+          .hasMatch(normalizedLine)) {
+        inAddressBlock = true;
+        expectCompanyNext = false;
+        continue;
+      }
+      if (RegExp(r'^address\s*[:\-]\s*', caseSensitive: false)
+          .hasMatch(normalizedLine)) {
+        inAddressBlock = true;
+        expectCompanyNext = false;
+        normalizedLine = normalizedLine
+            .replaceFirst(RegExp(r'^address\s*[:\-]\s*', caseSensitive: false), '')
+            .trim();
+        lower = normalizedLine.toLowerCase();
+        if (normalizedLine.isEmpty) continue;
+      }
+
+      if (RegExp(r'^(?:deputed\s+at|company|organization|org)\s*[:\-]?\s*$',
+              caseSensitive: false)
+          .hasMatch(normalizedLine)) {
+        expectCompanyNext = true;
+        inAddressBlock = false;
+        continue;
+      }
+      if (RegExp(r'^(?:deputed\s+at|company|organization|org)\s*[:\-]\s*',
+              caseSensitive: false)
+          .hasMatch(normalizedLine)) {
+        normalizedLine = normalizedLine
+            .replaceFirst(
+              RegExp(r'^(?:deputed\s+at|company|organization|org)\s*[:\-]\s*',
+                  caseSensitive: false),
+              '',
+            )
+            .trim();
+        if (normalizedLine.isNotEmpty) {
+          company = normalizedLine;
+        }
+        expectCompanyNext = false;
+        inAddressBlock = false;
+        continue;
+      }
+
+      if (expectCompanyNext) {
+        company = normalizedLine;
+        expectCompanyNext = false;
+        continue;
+      }
+
+      final hasStrongCompany =
+          _strongCompanySuffixes.any((kw) => _containsKeyword(lower, kw));
+      if (hasStrongCompany) {
+        inAddressBlock = false;
+        final cleanedCompany = normalizedLine.replaceAll(RegExp(r'[,.\s]+$'), '');
+        if (company.isEmpty || cleanedCompany.length > company.length) {
+          company = cleanedCompany;
+        }
+        continue;
+      }
+
+      // Never treat lines containing '@' as address lines
+      if (normalizedLine.contains('@')) {
+        continue;
+      }
 
       final hasAddressKw =
-          _addressKeywords.any((kw) => _containsKeyword(lower, kw));
-      final hasPostalCode = _postalCodeCaptureRe.hasMatch(normalizedLine) &&
-          (normalizedLine.contains(',') ||
-              normalizedLine.split(' ').length >= 3);
+          _addressKeywords.any((kw) => _containsKeyword(lower, kw)) ||
+          RegExp(r'\boffice\s*(?:no\.?|number|#|:|-|\d)', caseSensitive: false)
+              .hasMatch(normalizedLine);
+      final hasStateKw = _stateTokens.any((st) => _containsKeyword(lower, st));
+      final hasPostalCode = _postalCodeCaptureRe.hasMatch(normalizedLine);
 
-      if (hasAddressKw || hasPostalCode) {
+      if (inAddressBlock || hasAddressKw || hasStateKw || hasPostalCode) {
+        inAddressBlock = true;
         final cleanedAddr =
             normalizedLine.replaceAll(RegExp(r',+$'), '').trim();
         if (cleanedAddr.isNotEmpty && !addressParts.contains(cleanedAddr)) {
@@ -400,9 +545,13 @@ class LocalCardTextParser {
         continue;
       }
 
-      if (company.isEmpty &&
-          _companyKeywords.any((kw) => _containsKeyword(lower, kw))) {
-        company = normalizedLine;
+      if (_companyKeywords.any((kw) => _containsKeyword(lower, kw))) {
+        // Prefer fuller/longer company name over a short fragment (e.g. "Tata Tele Business Services" > "Business Services")
+        if (company.isEmpty ||
+            (normalizedLine.length > company.length &&
+                normalizedLine.toLowerCase().contains(company.toLowerCase()))) {
+          company = normalizedLine;
+        }
         continue;
       }
 
@@ -413,13 +562,18 @@ class LocalCardTextParser {
       final alphaWords =
           words.where((w) => _alphaWordRe.hasMatch(w)).toList();
 
-      if (fullName.isEmpty &&
-          words.length >= 2 &&
+      final hasAllCapsBrandWord = words.any(
+        (w) => w.length >= 3 && w == w.toUpperCase() && w != w.toLowerCase(),
+      );
+
+      if (words.length >= 2 &&
           words.length <= 4 &&
           alphaWords.length == words.length &&
           !_digitsOnlyRe.hasMatch(normalizedLine)) {
-        fullName = normalizedLine;
-        continue;
+        if (fullName.isEmpty && !hasAllCapsBrandWord) {
+          fullName = normalizedLine;
+          continue;
+        }
       }
 
       if (!unmatchedLines.contains(normalizedLine)) {
@@ -433,6 +587,16 @@ class LocalCardTextParser {
     for (final line in unmatchedLines) {
       if (joinedAddressLower.isNotEmpty &&
           joinedAddressLower.contains(line.toLowerCase())) {
+        continue;
+      }
+      final words = line.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+      if (fullName.isEmpty &&
+          company.isNotEmpty &&
+          words.length == 1 &&
+          _alphaWordRe.hasMatch(words.first) &&
+          words.first.length >= 2 &&
+          !_digitsOnlyRe.hasMatch(line)) {
+        fullName = line;
         continue;
       }
       if (company.isEmpty &&

@@ -30,6 +30,8 @@ class AutoCameraScannerWidget extends StatefulWidget {
     Uint8List bytes,
     String filename,
     bool wasCropped,
+    Uint8List? fullImageBytes,
+    CardCorners? detectedCorners,
   ) onCardCaptured;
   final VoidCallback onManualGalleryTap;
   final VoidCallback onCameraUnavailable;
@@ -212,14 +214,33 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
     }
   }
 
+  /// Computes clockwise rotation needed to align raw sensor CameraImage with upright preview.
+  int _computeSensorRotation(CameraImage image) {
+    final controller = _controller;
+    if (controller == null) return 0;
+    final sensorOri = controller.description.sensorOrientation;
+    // If CameraImage buffer is already upright (e.g. iOS BGRA8888), no rotation needed.
+    final isPortraitUi =
+        MediaQuery.maybeOrientationOf(context) != Orientation.landscape;
+    final bufferIsLandscape = image.width > image.height;
+    if (isPortraitUi && bufferIsLandscape) {
+      return sensorOri != 0 ? sensorOri : 90;
+    }
+    if (!isPortraitUi && !bufferIsLandscape) {
+      return sensorOri != 0 ? sensorOri : 270;
+    }
+    return 0;
+  }
+
   /// Extracts a contiguous 1-byte-per-pixel luma buffer from Android (YUV420/NV21)
-  /// or iOS (BGRA8888), accounting for row stride padding.
+  /// or iOS (BGRA8888), accounting for row stride padding and sensor rotation.
   FrameAnalysisInput? _buildFrameInput(CameraImage image) {
     if (image.planes.isEmpty) return null;
     final plane = image.planes.first;
     final width = image.width;
     final height = image.height;
     if (width <= 0 || height <= 0) return null;
+    final rotation = _computeSensorRotation(image);
 
     if (image.format.group == ImageFormatGroup.bgra8888) {
       final bytes = plane.bytes;
@@ -242,6 +263,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         width: width,
         height: height,
         bytesPerRow: width,
+        rotationDegrees: rotation,
       );
     }
 
@@ -250,6 +272,7 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
       width: width,
       height: height,
       bytesPerRow: plane.bytesPerRow,
+      rotationDegrees: rotation,
     );
   }
 
@@ -350,6 +373,8 @@ class _AutoCameraScannerWidgetState extends State<AutoCameraScannerWidget>
         processed.bytes,
         '${widget.sideLabel.toLowerCase().replaceAll(' ', '_')}.jpg',
         processed.wasCropped,
+        processed.fullImageBytes,
+        processed.detectedCorners,
       );
     } catch (_) {
       if (mounted) {

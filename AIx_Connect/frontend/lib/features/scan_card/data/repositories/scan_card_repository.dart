@@ -59,6 +59,21 @@ class ScanCardRepository {
     return ScanCardExtractResult.fromJson(json);
   }
 
+  Future<ScanCardExtractResult> parseCardText({
+    required List<String> frontLines,
+    List<String> backLines = const [],
+  }) async {
+    final json = await apiClient.post(
+      '/scan-card/parse-text',
+      requiresAuth: true,
+      body: {
+        'front_lines': frontLines,
+        'back_lines': backLines,
+      },
+    );
+    return ScanCardExtractResult.fromJson(json);
+  }
+
   Future<SavedScannedContact> saveContact({
     required String fullName,
     required String company,

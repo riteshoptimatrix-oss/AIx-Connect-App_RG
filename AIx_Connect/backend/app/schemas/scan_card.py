@@ -4,6 +4,13 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class ScanCardParseTextRequest(BaseModel):
+    """Raw OCR lines sent from on-device OCR for fast Gemini field extraction."""
+
+    front_lines: List[str] = Field(default_factory=list, max_length=200)
+    back_lines: List[str] = Field(default_factory=list, max_length=200)
+
+
 class ScanCardExtractResponse(BaseModel):
     """Structured OCR extraction result returned from POST /api/v1/scan-card."""
 

@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../services/card_frame_analyzer.dart';
+
 class LinuxWebcamScannerWidget extends StatelessWidget {
   const LinuxWebcamScannerWidget({
     super.key,
@@ -21,6 +23,8 @@ class LinuxWebcamScannerWidget extends StatelessWidget {
     Uint8List bytes,
     String filename,
     bool wasCropped,
+    Uint8List? fullImageBytes,
+    CardCorners? detectedCorners,
   ) onCardCaptured;
   final VoidCallback onManualGalleryTap;
   final VoidCallback onCameraUnavailable;

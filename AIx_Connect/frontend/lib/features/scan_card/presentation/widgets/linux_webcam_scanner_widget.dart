@@ -58,6 +58,8 @@ class LinuxWebcamScannerWidget extends StatefulWidget {
     Uint8List bytes,
     String filename,
     bool wasCropped,
+    Uint8List? fullImageBytes,
+    CardCorners? detectedCorners,
   ) onCardCaptured;
   final VoidCallback onManualGalleryTap;
   final VoidCallback onCameraUnavailable;
@@ -353,6 +355,8 @@ finally:
         processed.bytes,
         '${widget.sideLabel.toLowerCase().replaceAll(' ', '_')}.jpg',
         processed.wasCropped,
+        processed.fullImageBytes,
+        processed.detectedCorners,
       );
     } finally {
       _stabilityTracker.reset();

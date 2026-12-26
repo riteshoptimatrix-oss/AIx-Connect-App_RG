@@ -73,7 +73,7 @@ class OnDeviceCardOcrService {
     }
   }
 
-  Future<ScanCardExtractResult?> extractCard({
+  Future<({List<String> frontLines, List<String> backLines})?> extractRawLines({
     required Uint8List frontBytes,
     Uint8List? backBytes,
   }) async {
@@ -97,12 +97,24 @@ class OnDeviceCardOcrService {
         return null;
       }
 
-      return LocalCardTextParser.parse(
-        frontLines: frontLines,
-        backLines: backLines,
-      );
+      return (frontLines: frontLines, backLines: backLines);
     } catch (_) {
       return null;
     }
+  }
+
+  Future<ScanCardExtractResult?> extractCard({
+    required Uint8List frontBytes,
+    Uint8List? backBytes,
+  }) async {
+    final raw = await extractRawLines(
+      frontBytes: frontBytes,
+      backBytes: backBytes,
+    );
+    if (raw == null) return null;
+    return LocalCardTextParser.parse(
+      frontLines: raw.frontLines,
+      backLines: raw.backLines,
+    );
   }
 }

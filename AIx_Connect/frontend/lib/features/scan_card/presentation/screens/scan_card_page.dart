@@ -16,10 +16,12 @@ import '../../../map/presentation/providers/map_provider.dart';
 import '../../../qr/presentation/screens/qr_scanner_page.dart';
 import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../data/models/scan_card_models.dart';
+import '../../services/card_frame_analyzer.dart';
 import '../../services/card_image_processor.dart';
 import '../../services/on_device_card_ocr_service.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
+import '../widgets/card_crop_editor_page.dart';
 import '../widgets/card_side_picker_card.dart';
 
 class ScanCardPage extends StatefulWidget {
@@ -173,16 +175,57 @@ class _ScanCardPageState extends State<ScanCardPage> {
           captured.bytes,
           captured.filename,
           wasCropped: captured.wasCropped,
+          rawBytes: captured.fullImageBytes,
+          detectedCorners: captured.detectedCorners,
         );
       } else {
         provider.setBackImage(
           captured.bytes,
           captured.filename,
           wasCropped: captured.wasCropped,
+          rawBytes: captured.fullImageBytes,
+          detectedCorners: captured.detectedCorners,
         );
       }
     } finally {
       _isCameraRouteOpen = false;
+    }
+  }
+
+  Future<void> _openCropEditor({required bool isFront}) async {
+    final provider = context.read<ScanCardProvider>();
+    final raw = isFront ? provider.rawFrontBytes : provider.rawBackBytes;
+    if (raw == null || !mounted) return;
+    final sideLabel = isFront ? 'Front Side' : 'Back Side';
+    final initialCorners =
+        isFront ? provider.frontDetectedCorners : provider.backDetectedCorners;
+
+    final croppedBytes = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute<Uint8List>(
+        fullscreenDialog: true,
+        builder: (_) => CardCropEditorPage(
+          rawBytes: raw,
+          sideLabel: sideLabel,
+          initialCorners: initialCorners,
+        ),
+      ),
+    );
+    if (croppedBytes == null || !mounted) return;
+
+    if (isFront) {
+      provider.setFrontImage(
+        croppedBytes,
+        provider.frontFilename ?? 'front_side.jpg',
+        wasCropped: true,
+        rawBytes: raw,
+      );
+    } else {
+      provider.setBackImage(
+        croppedBytes,
+        provider.backFilename ?? 'back_side.jpg',
+        wasCropped: true,
+        rawBytes: raw,
+      );
     }
   }
 
@@ -207,19 +250,44 @@ class _ScanCardPageState extends State<ScanCardPage> {
         return;
       }
 
-      final data = result.data!;
+      var data = result.data!;
+      if (!data.wasCropped) {
+        final rawForCrop = data.fullImageBytes ?? data.bytes;
+        final adjusted = await Navigator.of(context).push<Uint8List>(
+          MaterialPageRoute<Uint8List>(
+            fullscreenDialog: true,
+            builder: (_) => CardCropEditorPage(
+              rawBytes: rawForCrop,
+              sideLabel: isFront ? 'Front Side' : 'Back Side',
+              initialCorners: data.detectedCorners,
+            ),
+          ),
+        );
+        if (adjusted == null || !mounted) return;
+        data = _CapturedCardData(
+          bytes: adjusted,
+          filename: data.filename,
+          wasCropped: true,
+          fullImageBytes: rawForCrop,
+        );
+      }
+
       final provider = context.read<ScanCardProvider>();
       if (isFront) {
         provider.setFrontImage(
           data.bytes,
           data.filename,
           wasCropped: data.wasCropped,
+          rawBytes: data.fullImageBytes,
+          detectedCorners: data.detectedCorners,
         );
       } else {
         provider.setBackImage(
           data.bytes,
           data.filename,
           wasCropped: data.wasCropped,
+          rawBytes: data.fullImageBytes,
+          detectedCorners: data.detectedCorners,
         );
       }
     } catch (_) {
@@ -431,7 +499,7 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   onAddContactTap: _openAddContact,
                 ),
                 const SizedBox(height: 16),
-                if (isWide)
+                if (isWide) ...[
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -448,6 +516,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
                           showCameraButton: true,
                           onCameraTap: () => _openCameraScanner(isFront: true),
                           onGalleryTap: () => _pickFromGallery(isFront: true),
+                          onCropTap: provider.hasFrontImage
+                              ? () => _openCropEditor(isFront: true)
+                              : null,
                           onRemoveTap: provider.removeFrontImage,
                         ),
                       ),
@@ -465,12 +536,15 @@ class _ScanCardPageState extends State<ScanCardPage> {
                           showCameraButton: true,
                           onCameraTap: () => _openCameraScanner(isFront: false),
                           onGalleryTap: () => _pickFromGallery(isFront: false),
+                          onCropTap: provider.hasBackImage
+                              ? () => _openCropEditor(isFront: false)
+                              : null,
                           onRemoveTap: provider.removeBackImage,
                         ),
                       ),
                     ],
-                  )
-                else ...[
+                  ),
+                ] else ...[
                   CardSidePickerCard(
                     title: 'Front Side of Business Card',
                     subtitle: 'Mandatory • Clear photo of main details',
@@ -483,8 +557,22 @@ class _ScanCardPageState extends State<ScanCardPage> {
                     showCameraButton: true,
                     onCameraTap: () => _openCameraScanner(isFront: true),
                     onGalleryTap: () => _pickFromGallery(isFront: true),
+                    onCropTap: provider.hasFrontImage
+                        ? () => _openCropEditor(isFront: true)
+                        : null,
                     onRemoveTap: provider.removeFrontImage,
                   ),
+                  if (provider.hasFrontImage) ...[
+                    const SizedBox(height: 14),
+                    BrandButton(
+                      label: provider.hasBackImage
+                          ? 'Continue & Scan Both Sides'
+                          : 'Scan Front Card',
+                      isLoading: provider.isScanning,
+                      onPressed:
+                          !provider.isScanning ? _runOcrScan : null,
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   CardSidePickerCard(
                     title: 'Back Side of Business Card',
@@ -498,6 +586,9 @@ class _ScanCardPageState extends State<ScanCardPage> {
                     showCameraButton: true,
                     onCameraTap: () => _openCameraScanner(isFront: false),
                     onGalleryTap: () => _pickFromGallery(isFront: false),
+                    onCropTap: provider.hasBackImage
+                        ? () => _openCropEditor(isFront: false)
+                        : null,
                     onRemoveTap: provider.removeBackImage,
                   ),
                 ],
@@ -528,16 +619,17 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   _StatusBanner(message: provider.ocrError!, isError: true),
                   const SizedBox(height: 14),
                 ],
-                BrandButton(
-                  label: provider.hasBackImage
-                      ? 'Continue & Scan Both Sides'
-                      : 'Scan Front Card',
-                  isLoading: provider.isScanning,
-                  onPressed:
-                      provider.hasFrontImage && !provider.isScanning
-                          ? _runOcrScan
-                          : null,
-                ),
+                if (isWide || !provider.hasFrontImage)
+                  BrandButton(
+                    label: provider.hasBackImage
+                        ? 'Continue & Scan Both Sides'
+                        : 'Scan Front Card',
+                    isLoading: provider.isScanning,
+                    onPressed:
+                        provider.hasFrontImage && !provider.isScanning
+                            ? _runOcrScan
+                            : null,
+                  ),
                 if (provider.isScanning) ...[
                   const SizedBox(height: 12),
                   const Text(
@@ -828,11 +920,15 @@ class _CapturedCardData {
     required this.bytes,
     required this.filename,
     this.wasCropped = false,
+    this.fullImageBytes,
+    this.detectedCorners,
   });
 
   final Uint8List bytes;
   final String filename;
   final bool wasCropped;
+  final Uint8List? fullImageBytes;
+  final CardCorners? detectedCorners;
 }
 
 class _GalleryProcessResult {
@@ -878,6 +974,8 @@ Future<_GalleryProcessResult> _processGalleryFile({
       bytes: processed.bytes,
       filename: jpgName,
       wasCropped: processed.wasCropped,
+      fullImageBytes: processed.fullImageBytes,
+      detectedCorners: processed.detectedCorners,
     ),
   );
 }
@@ -900,6 +998,38 @@ class _CameraCapturePage extends StatefulWidget {
 class _CameraCapturePageState extends State<_CameraCapturePage> {
   bool _unavailable = false;
   bool _isProcessingGallery = false;
+
+  Future<void> _finishWithProcessedCard(_CapturedCardData data) async {
+    if (!mounted) return;
+    if (data.wasCropped) {
+      Navigator.of(context).pop(data);
+      return;
+    }
+
+    // If auto-detection wasn't confident (e.g. white card on white background),
+    // let the user quickly confirm or adjust the 4 corners before returning.
+    final rawForCrop = data.fullImageBytes ?? data.bytes;
+    final adjusted = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute<Uint8List>(
+        fullscreenDialog: true,
+        builder: (_) => CardCropEditorPage(
+          rawBytes: rawForCrop,
+          sideLabel: widget.sideLabel,
+          initialCorners: data.detectedCorners,
+        ),
+      ),
+    );
+    if (adjusted == null || !mounted) return;
+
+    Navigator.of(context).pop(
+      _CapturedCardData(
+        bytes: adjusted,
+        filename: data.filename,
+        wasCropped: true,
+        fullImageBytes: rawForCrop,
+      ),
+    );
+  }
 
   Future<void> _pickAndProcessFromGallery() async {
     if (_isProcessingGallery) return;
@@ -928,7 +1058,7 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
         return;
       }
 
-      Navigator.of(context).pop(result.data);
+      await _finishWithProcessedCard(result.data!);
     } catch (_) {
       if (!mounted) return;
       setState(() => _isProcessingGallery = false);
@@ -1011,13 +1141,20 @@ class _CameraCapturePageState extends State<_CameraCapturePage> {
                     isActive: true,
                     isProcessingOcr: _isProcessingGallery,
                     sideLabel: widget.sideLabel,
-                    onCardCaptured: (bytes, filename, wasCropped) async {
-                      if (!mounted) return;
-                      Navigator.of(context).pop(
+                    onCardCaptured: (
+                      bytes,
+                      filename,
+                      wasCropped,
+                      fullImageBytes,
+                      detectedCorners,
+                    ) async {
+                      await _finishWithProcessedCard(
                         _CapturedCardData(
                           bytes: bytes,
                           filename: filename,
                           wasCropped: wasCropped,
+                          fullImageBytes: fullImageBytes,
+                          detectedCorners: detectedCorners,
                         ),
                       );
                     },

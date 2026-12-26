@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../data/models/scan_card_models.dart';
 import '../../data/repositories/scan_card_repository.dart';
+import '../../services/card_frame_analyzer.dart';
+import '../../services/local_card_text_parser.dart';
 import '../../services/on_device_card_ocr_service.dart';
 
 typedef OnDeviceOcrRunner = Future<ScanCardExtractResult?> Function({
@@ -20,9 +22,13 @@ class ScanCardProvider extends ChangeNotifier {
   final OnDeviceOcrRunner? onDeviceOcrRunner;
 
   Uint8List? _frontBytes;
+  Uint8List? _rawFrontBytes;
+  CardCorners? _frontDetectedCorners;
   String? _frontFilename;
   bool _frontAlreadyCropped = false;
   Uint8List? _backBytes;
+  Uint8List? _rawBackBytes;
+  CardCorners? _backDetectedCorners;
   String? _backFilename;
   bool _backAlreadyCropped = false;
 
@@ -39,8 +45,12 @@ class ScanCardProvider extends ChangeNotifier {
   String? _activeClientRequestId;
 
   Uint8List? get frontBytes => _frontBytes;
+  Uint8List? get rawFrontBytes => _rawFrontBytes ?? _frontBytes;
+  CardCorners? get frontDetectedCorners => _frontDetectedCorners;
   String? get frontFilename => _frontFilename;
   Uint8List? get backBytes => _backBytes;
+  Uint8List? get rawBackBytes => _rawBackBytes ?? _backBytes;
+  CardCorners? get backDetectedCorners => _backDetectedCorners;
   String? get backFilename => _backFilename;
 
   bool get hasFrontImage => _frontBytes != null;
@@ -60,8 +70,12 @@ class ScanCardProvider extends ChangeNotifier {
     Uint8List bytes,
     String filename, {
     bool wasCropped = false,
+    Uint8List? rawBytes,
+    CardCorners? detectedCorners,
   }) {
     _frontBytes = bytes;
+    _rawFrontBytes = rawBytes ?? bytes;
+    _frontDetectedCorners = detectedCorners;
     _frontFilename = filename;
     _frontAlreadyCropped = wasCropped;
     _ocrError = null;
@@ -72,8 +86,12 @@ class ScanCardProvider extends ChangeNotifier {
     Uint8List bytes,
     String filename, {
     bool wasCropped = false,
+    Uint8List? rawBytes,
+    CardCorners? detectedCorners,
   }) {
     _backBytes = bytes;
+    _rawBackBytes = rawBytes ?? bytes;
+    _backDetectedCorners = detectedCorners;
     _backFilename = filename;
     _backAlreadyCropped = wasCropped;
     _ocrError = null;
@@ -82,6 +100,8 @@ class ScanCardProvider extends ChangeNotifier {
 
   void removeFrontImage() {
     _frontBytes = null;
+    _rawFrontBytes = null;
+    _frontDetectedCorners = null;
     _frontFilename = null;
     _frontAlreadyCropped = false;
     _ocrError = null;
@@ -90,6 +110,8 @@ class ScanCardProvider extends ChangeNotifier {
 
   void removeBackImage() {
     _backBytes = null;
+    _rawBackBytes = null;
+    _backDetectedCorners = null;
     _backFilename = null;
     _backAlreadyCropped = false;
     _ocrError = null;
@@ -105,9 +127,13 @@ class ScanCardProvider extends ChangeNotifier {
 
   void resetAll() {
     _frontBytes = null;
+    _rawFrontBytes = null;
+    _frontDetectedCorners = null;
     _frontFilename = null;
     _frontAlreadyCropped = false;
     _backBytes = null;
+    _rawBackBytes = null;
+    _backDetectedCorners = null;
     _backFilename = null;
     _backAlreadyCropped = false;
     _isScanning = false;
@@ -143,10 +169,26 @@ class ScanCardProvider extends ChangeNotifier {
           backBytes: _backBytes,
         );
       } else if (OnDeviceCardOcrService.instance.isSupported) {
-        result = await OnDeviceCardOcrService.instance.extractCard(
+        final raw = await OnDeviceCardOcrService.instance.extractRawLines(
           frontBytes: _frontBytes!,
           backBytes: _backBytes,
         );
+        if (raw != null) {
+          try {
+            result = await repository
+                .parseCardText(
+                  frontLines: raw.frontLines,
+                  backLines: raw.backLines,
+                )
+                .timeout(const Duration(seconds: 4));
+          } catch (_) {
+            // Instant offline/timeout fallback to pure-Dart local parser
+            result = LocalCardTextParser.parse(
+              frontLines: raw.frontLines,
+              backLines: raw.backLines,
+            );
+          }
+        }
       }
 
       result ??= await repository.scanCard(

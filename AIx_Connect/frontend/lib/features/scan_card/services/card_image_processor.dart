@@ -11,6 +11,7 @@ class ProcessedCardImage {
     required this.bytes,
     required this.isValid,
     this.wasCropped = false,
+    this.fullImageBytes,
     this.detectedCorners,
     this.errorMessage,
   });
@@ -18,6 +19,7 @@ class ProcessedCardImage {
   final Uint8List bytes;
   final bool isValid;
   final bool wasCropped;
+  final Uint8List? fullImageBytes;
   final CardCorners? detectedCorners;
   final String? errorMessage;
 }
@@ -41,6 +43,74 @@ Future<ProcessedCardImage> processCardImageAsync(
   return compute(
     _processCardImageIsolate,
     CardProcessInput(rawBytes: rawBytes, hintCorners: hintCorners),
+  );
+}
+
+class CustomCropInput {
+  const CustomCropInput({
+    required this.rawBytes,
+    required this.corners,
+  });
+
+  final Uint8List rawBytes;
+  final CardCorners corners;
+}
+
+/// Applies exact 4-corner perspective warp on [rawBytes] using user-adjusted
+/// normalized corners (in [0..1] display coordinates).
+Future<ProcessedCardImage> cropCardWithCornersAsync(
+  Uint8List rawBytes,
+  CardCorners corners,
+) {
+  return compute(
+    _cropCardWithCornersIsolate,
+    CustomCropInput(rawBytes: rawBytes, corners: corners),
+  );
+}
+
+ProcessedCardImage _cropCardWithCornersIsolate(CustomCropInput input) {
+  final decoded = img.decodeImage(input.rawBytes);
+  if (decoded == null) {
+    return ProcessedCardImage(
+      bytes: input.rawBytes,
+      isValid: false,
+      errorMessage: 'Unable to decode image for cropping.',
+    );
+  }
+  img.Image working = img.bakeOrientation(decoded);
+  final warped = warpCardPerspective(working, input.corners);
+  if (warped == null || warped.width < 120 || warped.height < 80) {
+    return ProcessedCardImage(
+      bytes: input.rawBytes,
+      isValid: false,
+      errorMessage: 'Selected corners are too small. Please expand the crop area.',
+    );
+  }
+  working = _capMaxDimension(warped);
+  final encoded = Uint8List.fromList(img.encodeJpg(working, quality: 90));
+  return ProcessedCardImage(
+    bytes: encoded,
+    isValid: true,
+    wasCropped: true,
+    detectedCorners: input.corners,
+  );
+}
+
+img.Image _capMaxDimension(img.Image image, {int maxOutputDim = 1600}) {
+  if (image.width <= maxOutputDim && image.height <= maxOutputDim) {
+    return image;
+  }
+  if (image.width >= image.height) {
+    return img.copyResize(
+      image,
+      width: maxOutputDim,
+      interpolation: img.Interpolation.cubic,
+    );
+  }
+  return img.copyResize(
+    image,
+    height: maxOutputDim,
+    interpolation: img.Interpolation.cubic,
   );
 }
 
@@ -89,6 +159,9 @@ ProcessedCardImage cropAndNormalizeCardImage({
     }
   }
 
+  final fullNormalized = _capMaxDimension(working);
+  final fullBytes = Uint8List.fromList(img.encodeJpg(fullNormalized, quality: 90));
+
   bool wasCropped = false;
   if (corners != null) {
     final warped = warpCardPerspective(working, corners);
@@ -98,29 +171,24 @@ ProcessedCardImage cropAndNormalizeCardImage({
     }
   }
 
-  // Keep sharp, high-DPI clarity while keeping payload fast for OCR & previews
-  const maxOutputDim = 1280;
-  if (working.width > maxOutputDim || working.height > maxOutputDim) {
-    if (working.width >= working.height) {
-      working = img.copyResize(
-        working,
-        width: maxOutputDim,
-        interpolation: img.Interpolation.cubic,
-      );
-    } else {
-      working = img.copyResize(
-        working,
-        height: maxOutputDim,
-        interpolation: img.Interpolation.cubic,
-      );
-    }
+  if (!wasCropped) {
+    return ProcessedCardImage(
+      bytes: fullBytes,
+      isValid: true,
+      wasCropped: false,
+      fullImageBytes: fullBytes,
+      detectedCorners: corners,
+    );
   }
 
+  // Keep sharp, high-DPI clarity while keeping payload fast for OCR & previews
+  working = _capMaxDimension(working);
   final encoded = Uint8List.fromList(img.encodeJpg(working, quality: 90));
   return ProcessedCardImage(
     bytes: encoded,
     isValid: true,
-    wasCropped: wasCropped,
+    wasCropped: true,
+    fullImageBytes: fullBytes,
     detectedCorners: corners,
   );
 }

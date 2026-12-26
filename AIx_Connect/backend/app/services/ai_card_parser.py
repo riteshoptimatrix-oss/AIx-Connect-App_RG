@@ -15,7 +15,7 @@ _shared_client: Optional[httpx.AsyncClient] = None
 def _get_http_client() -> httpx.AsyncClient:
     global _shared_client
     if _shared_client is None or _shared_client.is_closed:
-        _shared_client = httpx.AsyncClient(timeout=1.5)
+        _shared_client = httpx.AsyncClient(timeout=2.5)
     return _shared_client
 
 CARD_PARSER_PROMPT_TEMPLATE = """You are an expert Business Card Information Extraction AI.
@@ -23,10 +23,11 @@ Analyze the following raw OCR text extracted from the front and (optional) back 
 
 Rules:
 1. Extract ONLY information actually present in the OCR text. Never invent, guess, or fabricate missing fields.
-2. Combine front and back information intelligently and deduplicate phone numbers, emails, and websites.
-3. Return empty string "" for missing string fields, and [] for missing phone_numbers.
-4. Keep original formatting of phone numbers, names, and addresses where possible.
-5. Return ONLY JSON matching this exact schema:
+2. For "company", extract the complete official/business name (e.g. "Info Edge (India) Limited", "Tata Tele Business Services", "Mahadev Furniture"), NOT partial tagline fragments or noisy logo OCR text.
+3. Combine front and back information intelligently and deduplicate phone numbers, emails, and websites.
+4. Return empty string "" for missing string fields, and [] for missing phone_numbers.
+5. Keep original formatting of phone numbers, names, and addresses where possible.
+6. Return ONLY JSON matching this exact schema:
 {{
   "full_name": "string",
   "company": "string",
@@ -73,7 +74,7 @@ async def parse_with_gemini_api(
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 256,
+            "maxOutputTokens": 320,
             "responseMimeType": "application/json",
             "thinkingConfig": {"thinkingBudget": 0},
         },

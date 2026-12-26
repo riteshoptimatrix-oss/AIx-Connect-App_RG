@@ -16,6 +16,7 @@ class CardSidePickerCard extends StatelessWidget {
     this.showCameraButton = true,
     required this.onCameraTap,
     required this.onGalleryTap,
+    this.onCropTap,
     required this.onRemoveTap,
   });
 
@@ -28,6 +29,7 @@ class CardSidePickerCard extends StatelessWidget {
   final bool showCameraButton;
   final VoidCallback onCameraTap;
   final VoidCallback onGalleryTap;
+  final VoidCallback? onCropTap;
   final VoidCallback onRemoveTap;
 
   @override
@@ -166,6 +168,15 @@ class CardSidePickerCard extends StatelessWidget {
                       icon: const Icon(Icons.photo_library_outlined, size: 17),
                       label: const Text('Replace'),
                     ),
+                    if (onCropTap != null)
+                      OutlinedButton.icon(
+                        onPressed: isBusy ? null : onCropTap,
+                        style: OutlinedButton.styleFrom(
+                          shape: const StadiumBorder(),
+                        ),
+                        icon: const Icon(Icons.crop_rounded, size: 17),
+                        label: const Text('Crop'),
+                      ),
                     TextButton.icon(
                       onPressed: isBusy ? null : onRemoveTap,
                       style: TextButton.styleFrom(

@@ -300,6 +300,108 @@ void main() {
         expect(outImg.height, inInclusiveRange(220, 285));
       },
     );
+
+    test(
+      'never crops a full-height vertical white-wall strip on uneven portrait shadows',
+      () {
+        // Reproduce user screenshot scenario: 480x640 portrait image with uneven shadow
+        // across a light gray/white wall and a white card with text near the bottom.
+        final scene = img.Image(width: 480, height: 640);
+        for (int y = 0; y < 640; y++) {
+          final shade = (165 + (y * 45) ~/ 640).clamp(0, 255);
+          for (int x = 0; x < 480; x++) {
+            final horiz = (x - 240).abs() ~/ 12;
+            final val = (shade - horiz).clamp(0, 255);
+            scene.setPixelRgb(x, y, val, val, val);
+          }
+        }
+        // White card near bottom with dark text
+        _fillQuad(
+          scene,
+          const [
+            Offset(40, 410),
+            Offset(440, 410),
+            Offset(440, 610),
+            Offset(40, 610),
+          ],
+          235,
+          235,
+          235,
+        );
+        _fillQuad(
+          scene,
+          const [
+            Offset(75, 455),
+            Offset(360, 455),
+            Offset(360, 475),
+            Offset(75, 475),
+          ],
+          35,
+          45,
+          95,
+        );
+        _fillQuad(
+          scene,
+          const [
+            Offset(75, 515),
+            Offset(390, 515),
+            Offset(390, 535),
+            Offset(75, 535),
+          ],
+          55,
+          55,
+          55,
+        );
+
+        final rawJpg = Uint8List.fromList(img.encodeJpg(scene, quality: 95));
+        final processed = cropAndNormalizeCardImage(rawBytes: rawJpg);
+        expect(processed.isValid, isTrue);
+
+        if (processed.wasCropped) {
+          final outImg = img.decodeImage(processed.bytes)!;
+          // If auto-cropped, it MUST be the landscape card (width > height), NEVER a tall wall strip!
+          expect(outImg.width, greaterThan(outImg.height));
+        }
+      },
+    );
+
+    test(
+      'analyzeLumaFrame rotates raw landscape sensor buffer by 90 deg to match portrait preview',
+      () {
+        // Sensor buffer is 160x120 (landscape). After 90 deg CW rotation -> 120x160 portrait.
+        // Place a horizontal card in upright portrait display space at x=[12..108], y=[50..112].
+        const srcW = 160;
+        const srcH = 120;
+        final luma = Uint8List.fromList(List<int>.filled(srcW * srcH, 35));
+
+        for (int dispY = 50; dispY <= 112; dispY++) {
+          for (int dispX = 12; dispX <= 108; dispX++) {
+            // Inverse of 90 CW: disp(x,y) <- src(sx = dispY, sy = srcH - 1 - dispX)
+            final sx = dispY;
+            final sy = srcH - 1 - dispX;
+            final isText = dispY % 6 == 0 && dispX > 22 && dispX < 96;
+            luma[sy * srcW + sx] = isText ? 40 : 230;
+          }
+        }
+
+        final res = analyzeLumaFrame(
+          FrameAnalysisInput(
+            lumaBytes: luma,
+            width: srcW,
+            height: srcH,
+            rotationDegrees: 90,
+          ),
+        );
+
+        expect(res.cardDetected, isTrue);
+        expect(res.corners, isNotNull);
+        final rect = res.corners!.boundingRect;
+        // Card in upright 120x160 display should span wide horizontally (width > 0.65)
+        // and sit vertically near the middle (top ~ 0.25..0.40, bottom ~ 0.60..0.80)
+        expect(rect.width, greaterThan(0.65));
+        expect(rect.height, lessThan(0.55));
+      },
+    );
   });
 
   group('Super-fast on-device OCR parser and provider fast-path', () {
@@ -329,6 +431,90 @@ void main() {
       expect(result.website, 'www.optimatrix.in');
       expect(result.plotNo, 'Plot 42');
       expect(result.area, 'Vatva, Ahmedabad');
+    });
+
+    test(
+        'LocalCardTextParser accurately parses Tata Tele card with @ spaces, Deputed at, and full address',
+        () {
+      final result = LocalCardTextParser.parse(
+        frontLines: const [
+          'TATA Tele',
+          'Business Services',
+          'Vinay Tomar',
+          'Corporate Sales Executive',
+          '7621955417',
+          'vinay.tomar.paradigmith@ tatatel.co.in',
+          'Deputed at:',
+          'Tata Tele Business Services',
+          'Address:',
+          '4th Floor, West Gate,',
+          'Near YMCA Club, S G Highway,',
+          'Ahmedabad, Gujarat, 380015',
+        ],
+      );
+
+      expect(result.fullName, 'Vinay Tomar');
+      expect(result.designation, 'Corporate Sales Executive');
+      expect(result.company, 'Tata Tele Business Services');
+      expect(result.email, 'vinay.tomar.paradigmith@tatatel.co.in');
+      expect(result.website, isEmpty);
+      expect(result.phoneNumbers, ['7621955417']);
+      expect(
+        result.address,
+        '4th Floor, West Gate, Near YMCA Club, S G Highway, Ahmedabad, Gujarat, 380015',
+      );
+    });
+
+    test(
+        'LocalCardTextParser extracts Info Edge Limited as company and Krinsi Shah as name',
+        () {
+      final result = LocalCardTextParser.parse(
+        frontLines: const [
+          'Gnaukri',
+          'Krinsi Shah',
+          'Senior Executive - Corporate Sales',
+          '+91 9998553121',
+          'krinsi.shah@naukri.com',
+          'www.naukri.com',
+          'Info Edge (India) Limited,',
+          'Office No. 310, Iscon Elegance,',
+          'Near Crown Plaza Hotel, Off SG Highway,',
+          'Ahmedabad, Gujarat - 380 015.',
+        ],
+      );
+
+      expect(result.fullName, 'Krinsi Shah');
+      expect(result.company, 'Info Edge (India) Limited');
+      expect(result.designation, 'Senior Executive - Corporate Sales');
+      expect(result.email, 'krinsi.shah@naukri.com');
+      expect(result.website, 'www.naukri.com');
+      expect(result.phoneNumbers, ['+91 9998553121']);
+      expect(result.address, contains('Office No. 310'));
+      expect(result.address, contains('Ahmedabad'));
+    });
+
+    test(
+        'LocalCardTextParser extracts Mahadev Furniture as company, Sonu as name, and Shop No. 4 address',
+        () {
+      final result = LocalCardTextParser.parse(
+        frontLines: const [
+          'Sonu',
+          '7302667967',
+          'Mahadev Furniture',
+          'All Type of Office Chair Manufacturing & Chair &',
+          'Sofa Repairing & Lining Work',
+          'Shop No. 4, Prernatirth Part-1, Jodhpur Village, Ahmedabad',
+        ],
+      );
+
+      expect(result.fullName, 'Sonu');
+      expect(result.company, 'Mahadev Furniture');
+      expect(result.phoneNumbers, ['7302667967']);
+      expect(
+        result.address,
+        'Shop No. 4, Prernatirth Part-1, Jodhpur Village, Ahmedabad',
+      );
+      expect(result.plotNo, 'Shop 4');
     });
 
     test('ScanCardProvider uses on-device OCR runner without backend roundtrip',

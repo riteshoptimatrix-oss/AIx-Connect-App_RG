@@ -11,6 +11,13 @@ class OnDeviceCardOcrService {
 
   Future<void> warmUp() async {}
 
+  Future<({List<String> frontLines, List<String> backLines})?> extractRawLines({
+    required Uint8List frontBytes,
+    Uint8List? backBytes,
+  }) async {
+    return null;
+  }
+
   Future<ScanCardExtractResult?> extractCard({
     required Uint8List frontBytes,
     Uint8List? backBytes,

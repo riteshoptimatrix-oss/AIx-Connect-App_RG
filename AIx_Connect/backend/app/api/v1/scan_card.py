@@ -8,13 +8,16 @@ from app.database.mongodb import get_database
 from app.schemas.auth import UserResponse
 from app.schemas.scan_card import (
     ScanCardExtractResponse,
+    ScanCardParseTextRequest,
     ScannedContactCreate,
     ScannedContactResponse,
     ScannedContactUpdate,
 )
+from app.services.ai_card_parser import parse_with_gemini_api
 from app.services.card_cv_service import validate_and_prepare_card_array
 from app.services.ocr_service import (
     extract_card_information,
+    parse_business_card_lines,
     validate_and_read_image,
 )
 from app.services.scan_card_service import ScanCardService
@@ -68,6 +71,28 @@ async def scan_business_card(
         front_array=front_array,
         back_array=back_array,
     )
+
+
+@router.post(
+    "/parse-text",
+    response_model=ScanCardExtractResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Parse raw on-device OCR text lines into structured contact fields via Gemini",
+)
+async def parse_card_text_lines(
+    payload: ScanCardParseTextRequest,
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+) -> ScanCardExtractResponse:
+    _ = session
+    front_lines = [line.strip() for line in payload.front_lines if line.strip()]
+    back_lines = [line.strip() for line in payload.back_lines if line.strip()]
+    if not front_lines and not back_lines:
+        return ScanCardExtractResponse()
+
+    ai_result = await parse_with_gemini_api(front_lines, back_lines)
+    if ai_result is not None:
+        return ai_result
+    return parse_business_card_lines(front_lines, back_lines)
 
 
 @router.post(
