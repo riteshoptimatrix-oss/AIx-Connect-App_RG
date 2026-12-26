@@ -150,10 +150,10 @@ class _ScanCardPageState extends State<ScanCardPage> {
     }
   }
 
-  Future<void> _openCameraScanner({required bool isFront}) async {
+  Future<void> _openCameraScanner({bool isFront = true}) async {
     if (_isCameraRouteOpen || !mounted) return;
     _isCameraRouteOpen = true;
-    final sideLabel = isFront ? 'Front Side' : 'Back Side';
+    const sideLabel = 'Business Card';
 
     try {
       final captured = await Navigator.of(context).push<_CapturedCardData>(
@@ -499,99 +499,23 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   onAddContactTap: _openAddContact,
                 ),
                 const SizedBox(height: 16),
-                if (isWide) ...[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: CardSidePickerCard(
-                          title: 'Front Side of Business Card',
-                          subtitle: 'Mandatory • Clear photo of main details',
-                          isRequired: true,
-                          imageBytes: provider.frontBytes,
-                          filename: provider.frontFilename,
-                          isBusy: provider.isScanning ||
-                              provider.isSaving ||
-                              _isProcessingImage,
-                          showCameraButton: true,
-                          onCameraTap: () => _openCameraScanner(isFront: true),
-                          onGalleryTap: () => _pickFromGallery(isFront: true),
-                          onCropTap: provider.hasFrontImage
-                              ? () => _openCropEditor(isFront: true)
-                              : null,
-                          onRemoveTap: provider.removeFrontImage,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: CardSidePickerCard(
-                          title: 'Back Side of Business Card',
-                          subtitle: 'Optional • Skip if your card is single-sided',
-                          isRequired: false,
-                          imageBytes: provider.backBytes,
-                          filename: provider.backFilename,
-                          isBusy: provider.isScanning ||
-                              provider.isSaving ||
-                              _isProcessingImage,
-                          showCameraButton: true,
-                          onCameraTap: () => _openCameraScanner(isFront: false),
-                          onGalleryTap: () => _pickFromGallery(isFront: false),
-                          onCropTap: provider.hasBackImage
-                              ? () => _openCropEditor(isFront: false)
-                              : null,
-                          onRemoveTap: provider.removeBackImage,
-                        ),
-                      ),
-                    ],
-                  ),
-                ] else ...[
-                  CardSidePickerCard(
-                    title: 'Front Side of Business Card',
-                    subtitle: 'Mandatory • Clear photo of main details',
-                    isRequired: true,
-                    imageBytes: provider.frontBytes,
-                    filename: provider.frontFilename,
-                    isBusy: provider.isScanning ||
-                        provider.isSaving ||
-                        _isProcessingImage,
-                    showCameraButton: true,
-                    onCameraTap: () => _openCameraScanner(isFront: true),
-                    onGalleryTap: () => _pickFromGallery(isFront: true),
-                    onCropTap: provider.hasFrontImage
-                        ? () => _openCropEditor(isFront: true)
-                        : null,
-                    onRemoveTap: provider.removeFrontImage,
-                  ),
-                  if (provider.hasFrontImage) ...[
-                    const SizedBox(height: 14),
-                    BrandButton(
-                      label: provider.hasBackImage
-                          ? 'Continue & Scan Both Sides'
-                          : 'Scan Front Card',
-                      isLoading: provider.isScanning,
-                      onPressed:
-                          !provider.isScanning ? _runOcrScan : null,
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  CardSidePickerCard(
-                    title: 'Back Side of Business Card',
-                    subtitle: 'Optional • Skip if your card is single-sided',
-                    isRequired: false,
-                    imageBytes: provider.backBytes,
-                    filename: provider.backFilename,
-                    isBusy: provider.isScanning ||
-                        provider.isSaving ||
-                        _isProcessingImage,
-                    showCameraButton: true,
-                    onCameraTap: () => _openCameraScanner(isFront: false),
-                    onGalleryTap: () => _pickFromGallery(isFront: false),
-                    onCropTap: provider.hasBackImage
-                        ? () => _openCropEditor(isFront: false)
-                        : null,
-                    onRemoveTap: provider.removeBackImage,
-                  ),
-                ],
+                CardSidePickerCard(
+                  title: 'Business Card',
+                  subtitle: 'Capture or upload a clear business card photo',
+                  isRequired: true,
+                  imageBytes: provider.frontBytes,
+                  filename: provider.frontFilename,
+                  isBusy: provider.isScanning ||
+                      provider.isSaving ||
+                      _isProcessingImage,
+                  showCameraButton: true,
+                  onCameraTap: () => _openCameraScanner(isFront: true),
+                  onGalleryTap: () => _pickFromGallery(isFront: true),
+                  onCropTap: provider.hasFrontImage
+                      ? () => _openCropEditor(isFront: true)
+                      : null,
+                  onRemoveTap: provider.removeFrontImage,
+                ),
                 if (_isProcessingImage) ...[
                   const SizedBox(height: 12),
                   const Row(
@@ -619,17 +543,14 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   _StatusBanner(message: provider.ocrError!, isError: true),
                   const SizedBox(height: 14),
                 ],
-                if (isWide || !provider.hasFrontImage)
-                  BrandButton(
-                    label: provider.hasBackImage
-                        ? 'Continue & Scan Both Sides'
-                        : 'Scan Front Card',
-                    isLoading: provider.isScanning,
-                    onPressed:
-                        provider.hasFrontImage && !provider.isScanning
-                            ? _runOcrScan
-                            : null,
-                  ),
+                BrandButton(
+                  label: 'Scan Business Card',
+                  isLoading: provider.isScanning,
+                  onPressed:
+                      provider.hasFrontImage && !provider.isScanning
+                          ? _runOcrScan
+                          : null,
+                ),
                 if (provider.isScanning) ...[
                   const SizedBox(height: 12),
                   const Text(

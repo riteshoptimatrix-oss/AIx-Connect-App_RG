@@ -297,60 +297,23 @@ FrameAnalysisResult analyzeLumaFrame(FrameAnalysisInput input) {
     fastMode: true,
   );
 
-  // Primary: 4 corners locked cleanly inside frame.
-  // Fallback for white-on-white cards: crisp text/detail concentrated inside the
-  // centered guide region while outer top/bottom strips are calmer.
+  // Strict business-card-only auto-capture: ONLY trigger when an actual 4-corner
+  // rectangular business card is locked cleanly inside the frame.
   final isFullyInsideFrame = detectedCorners != null &&
       detectedCorners.boundingRect.left >= 0.015 &&
       detectedCorners.boundingRect.right <= 0.985 &&
       detectedCorners.boundingRect.top >= 0.015 &&
       detectedCorners.boundingRect.bottom <= 0.985;
 
-  if (isFullyInsideFrame) {
-    return FrameAnalysisResult(
-      cardDetected: true,
-      isSharp: isSharp,
-      isWellLit: isWellLit,
-      sharpnessScore: sharpnessScore,
-      brightness: mean,
-      contrast: contrast,
-      corners: detectedCorners,
-    );
-  }
-
-  final hasCenteredCardContent =
-      isWellLit && isSharp && _hasCenteredCardDetail(gray, targetW, targetH);
-
   return FrameAnalysisResult(
-    cardDetected: hasCenteredCardContent,
+    cardDetected: isFullyInsideFrame,
     isSharp: isSharp,
     isWellLit: isWellLit,
     sharpnessScore: sharpnessScore,
     brightness: mean,
     contrast: contrast,
+    corners: isFullyInsideFrame ? detectedCorners : null,
   );
-}
-
-bool _hasCenteredCardDetail(Uint8List gray, int w, int h) {
-  final x0 = (w * 0.10).round();
-  final x1 = (w * 0.90).round();
-  final y0 = (h * 0.24).round();
-  final y1 = (h * 0.76).round();
-  if (x1 <= x0 + 4 || y1 <= y0 + 4) return false;
-
-  int centerEdges = 0;
-  final centerArea = (x1 - x0) * (y1 - y0);
-  for (int y = y0; y < y1; y++) {
-    final row = y * w;
-    for (int x = x0; x < x1; x++) {
-      final idx = row + x;
-      final gx = (gray[idx + 1] - gray[idx - 1]).abs();
-      final gy = (gray[idx + w] - gray[idx - w]).abs();
-      if (gx + gy > 34) centerEdges++;
-    }
-  }
-  final centerRatio = centerArea > 0 ? centerEdges / centerArea : 0.0;
-  return centerRatio >= 0.036;
 }
 
 /// High-accuracy 4-corner card boundary detector for captured photos & gallery images.
@@ -1354,7 +1317,7 @@ bool _isValidCardQuad(CardCorners quad, int w, int h) {
   if (hugsLeftAndRight && rect.height < 0.55) return false;
 
   final aspect = quad.aspectRatioForSize(w, h);
-  if (aspect < 1.20 || aspect > 2.35) return false;
+  if (aspect < 1.25 || aspect > 2.25) return false;
   final skew = quad.perspectiveSkewForSize(w, h);
   if (skew > 1.55) return false;
   return quad.hasValidCornerAngles(w, h);
@@ -1451,7 +1414,7 @@ double _scoreQuad(
 
   // Every single side of the 4-corner card boundary must have real edge support!
   // This rejects wall-shadow strips where top/bottom edges sit blindly on image borders.
-  if (totalSamples == 0 || minEdgeSupportFrac < 0.35) return -1e9;
+  if (totalSamples == 0 || minEdgeSupportFrac < 0.42) return -1e9;
 
   // Guard against crops where half of the quad is blank wall/background
   final rect = quad.boundingRect;

@@ -173,21 +173,27 @@ class ScanCardProvider extends ChangeNotifier {
           frontBytes: _frontBytes!,
           backBytes: _backBytes,
         );
-        if (raw != null) {
-          try {
-            result = await repository
-                .parseCardText(
-                  frontLines: raw.frontLines,
-                  backLines: raw.backLines,
-                )
-                .timeout(const Duration(seconds: 4));
-          } catch (_) {
-            // Instant offline/timeout fallback to pure-Dart local parser
-            result = LocalCardTextParser.parse(
-              frontLines: raw.frontLines,
-              backLines: raw.backLines,
-            );
-          }
+        if (raw == null ||
+            !LocalCardTextParser.isLikelyBusinessCard(raw.frontLines)) {
+          _ocrError =
+              'This does not look like a business card. Please scan a valid business card with contact details.';
+          _isScanning = false;
+          notifyListeners();
+          return false;
+        }
+        try {
+          result = await repository
+              .parseCardText(
+                frontLines: raw.frontLines,
+                backLines: raw.backLines,
+              )
+              .timeout(const Duration(seconds: 4));
+        } catch (_) {
+          // Instant offline/timeout fallback to pure-Dart local parser
+          result = LocalCardTextParser.parse(
+            frontLines: raw.frontLines,
+            backLines: raw.backLines,
+          );
         }
       }
 

@@ -543,6 +543,39 @@ void main() {
       expect(provider.extractedResult?.fullName, 'Aarav Mehta');
       expect(provider.extractedResult?.company, 'Apex Tech LLP');
     });
+
+    test('isLikelyBusinessCard rejects non-card objects and accepts real cards', () {
+      expect(LocalCardTextParser.isLikelyBusinessCard(const []), isFalse);
+      expect(
+        LocalCardTextParser.isLikelyBusinessCard(const ['Logitech Keyboard']),
+        isFalse,
+      );
+      expect(
+        LocalCardTextParser.isLikelyBusinessCard(
+          const ['Random wall text', 'Nothing here', 'Just a poster'],
+        ),
+        isFalse,
+      );
+      expect(
+        LocalCardTextParser.isLikelyBusinessCard(
+          const ['Vinay Tomar', 'Corporate Sales Executive', '7621955417'],
+        ),
+        isTrue,
+      );
+    });
+
+    test('deduplicates +91 and 10-digit duplicate phone numbers', () {
+      final result = LocalCardTextParser.parse(
+        frontLines: const [
+          'Rohan Shah',
+          'Director',
+          'Apex Pvt Ltd',
+          '+91 9876543210',
+          '9876543210',
+        ],
+      );
+      expect(result.phoneNumbers.length, 1);
+    });
   });
 }
 

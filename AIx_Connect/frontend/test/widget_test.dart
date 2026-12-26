@@ -761,15 +761,15 @@ void main() {
     // Tapping Scan Card in bottom nav opens Camera directly with Gallery option
     await tester.tap(find.text('Scan Card'));
     await tester.pumpAndSettle();
-    expect(find.text('Scan Front Side'), findsOneWidget);
+    expect(find.text('Scan Business Card'), findsOneWidget);
     expect(find.text('Gallery'), findsOneWidget);
 
     // Closing the camera page returns to Smart OCR Scanner UI
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.text('Smart Business Card Scanner'), findsOneWidget);
-    expect(find.text('Front Side of Business Card'), findsOneWidget);
-    expect(find.text('Back Side of Business Card'), findsOneWidget);
+    expect(find.text('Business Card'), findsOneWidget);
+    expect(find.text('Back Side of Business Card'), findsNothing);
 
     // Valid 1x1 PNG bytes
     final validPng = Uint8List.fromList(<int>[
@@ -780,8 +780,8 @@ void main() {
     ]);
     scanCardProvider.setFrontImage(validPng, 'front.png');
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Scan Front Card'));
-    await tester.tap(find.text('Scan Front Card'));
+    await tester.ensureVisible(find.text('Scan Business Card'));
+    await tester.tap(find.text('Scan Business Card'));
     await tester.pumpAndSettle();
     expect(find.text('Extracted Contact Details (Editable)'), findsOneWidget);
     expect(find.text('Rohan Sharma'), findsOneWidget);

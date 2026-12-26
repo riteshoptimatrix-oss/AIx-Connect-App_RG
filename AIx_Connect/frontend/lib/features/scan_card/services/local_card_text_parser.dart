@@ -380,6 +380,49 @@ class LocalCardTextParser {
     return (area: area, plotNo: plotNo);
   }
 
+  static bool isLikelyBusinessCard(List<String> rawLines) {
+    final lines = rawLines
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.length < 2 || lines.length > 45) return false;
+
+    bool hasContactSignal = false;
+    int structureSignals = 0;
+
+    for (final raw in lines) {
+      final emailNorm = raw.replaceAll(RegExp(r'\s*@\s*'), '@');
+      if (_emailRe.hasMatch(emailNorm)) {
+        hasContactSignal = true;
+        break;
+      }
+      if (_urlRe.allMatches(emailNorm).any((m) {
+        final cand = m.group(0) ?? '';
+        return !cand.contains('@') && _isValidWebsiteCandidate(cand);
+      })) {
+        hasContactSignal = true;
+        break;
+      }
+      for (final m in _phoneRe.allMatches(raw)) {
+        final digits = (m.group(0) ?? '').replaceAll(RegExp(r'\D'), '');
+        if (digits.length >= 7 && digits.length <= 15) {
+          hasContactSignal = true;
+          break;
+        }
+      }
+      if (hasContactSignal) break;
+
+      final lower = _splitCamelCase(raw).toLowerCase();
+      if (_designationKeywords.any((kw) => _containsKeyword(lower, kw)) ||
+          _companyKeywords.any((kw) => _containsKeyword(lower, kw)) ||
+          _addressKeywords.any((kw) => _containsKeyword(lower, kw))) {
+        structureSignals++;
+      }
+    }
+
+    return hasContactSignal || structureSignals >= 2;
+  }
+
   static ScanCardExtractResult parse({
     required List<String> frontLines,
     List<String> backLines = const [],
@@ -432,7 +475,10 @@ class LocalCardTextParser {
         final candidate = match.group(0)!.trim();
         final digits = candidate.replaceAll(RegExp(r'\D'), '');
         if (digits.length >= 7 && digits.length <= 15) {
-          if (seenPhoneDigits.add(digits)) {
+          // Deduplicate by last 10 digits so +91 9876543210 and 9876543210 aren't duplicated
+          final dedupKey =
+              digits.length > 10 ? digits.substring(digits.length - 10) : digits;
+          if (seenPhoneDigits.add(dedupKey)) {
             phones.add(candidate);
           }
           lineConsumed = true;
