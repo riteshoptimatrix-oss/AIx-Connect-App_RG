@@ -53,6 +53,7 @@ dependencies:
   web_socket_channel: ^3.0.3
   flutter_local_notifications: ^23.2.0
   google_mlkit_text_recognition: ^1.0.3
+  cunning_document_scanner: ^3.1.0
 
 dev_dependencies:
   flutter_test:

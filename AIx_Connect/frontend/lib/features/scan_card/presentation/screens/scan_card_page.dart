@@ -18,6 +18,7 @@ import '../../../qr/presentation/widgets/lead_qr_sheet.dart';
 import '../../data/models/scan_card_models.dart';
 import '../../services/card_frame_analyzer.dart';
 import '../../services/card_image_processor.dart';
+import '../../services/native_card_scanner_service.dart';
 import '../../services/on_device_card_ocr_service.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
@@ -156,6 +157,29 @@ class _ScanCardPageState extends State<ScanCardPage> {
     const sideLabel = 'Business Card';
 
     try {
+      if (NativeCardScannerService.instance.isSupported) {
+        try {
+          final nativeBytes = await NativeCardScannerService.instance.scanCard(
+            allowGallery: true,
+          );
+          if (!mounted) return;
+          if (nativeBytes == null) {
+            return;
+          }
+          final provider = context.read<ScanCardProvider>();
+          provider.setFrontImage(
+            nativeBytes,
+            'business_card.jpg',
+            wasCropped: true,
+          );
+          await _runOcrScan();
+          return;
+        } catch (_) {
+          // Fall back to in-app camera scanner if native document scanner fails
+        }
+      }
+
+      if (!mounted) return;
       final captured = await Navigator.of(context).push<_CapturedCardData>(
         MaterialPageRoute<_CapturedCardData>(
           fullscreenDialog: true,
@@ -187,6 +211,7 @@ class _ScanCardPageState extends State<ScanCardPage> {
           detectedCorners: captured.detectedCorners,
         );
       }
+      await _runOcrScan();
     } finally {
       _isCameraRouteOpen = false;
     }

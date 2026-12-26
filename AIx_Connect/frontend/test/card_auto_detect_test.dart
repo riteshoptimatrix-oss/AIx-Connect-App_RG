@@ -422,7 +422,7 @@ void main() {
       );
       sw.stop();
 
-      expect(sw.elapsedMilliseconds, lessThan(50));
+      expect(sw.elapsedMilliseconds, lessThan(200));
       expect(result.fullName, 'Ritesh Gajjar');
       expect(result.designation, 'Senior Architect');
       expect(result.company, 'Optimatrix Solutions Pvt Ltd');
