@@ -23,7 +23,6 @@ import '../../services/on_device_card_ocr_service.dart';
 import '../providers/scan_card_provider.dart';
 import '../widgets/auto_camera_scanner_widget.dart';
 import '../widgets/card_crop_editor_page.dart';
-import '../widgets/card_side_picker_card.dart';
 
 class ScanCardPage extends StatefulWidget {
   const ScanCardPage({
@@ -217,43 +216,6 @@ class _ScanCardPageState extends State<ScanCardPage> {
     }
   }
 
-  Future<void> _openCropEditor({required bool isFront}) async {
-    final provider = context.read<ScanCardProvider>();
-    final raw = isFront ? provider.rawFrontBytes : provider.rawBackBytes;
-    if (raw == null || !mounted) return;
-    final sideLabel = isFront ? 'Front Side' : 'Back Side';
-    final initialCorners =
-        isFront ? provider.frontDetectedCorners : provider.backDetectedCorners;
-
-    final croppedBytes = await Navigator.of(context).push<Uint8List>(
-      MaterialPageRoute<Uint8List>(
-        fullscreenDialog: true,
-        builder: (_) => CardCropEditorPage(
-          rawBytes: raw,
-          sideLabel: sideLabel,
-          initialCorners: initialCorners,
-        ),
-      ),
-    );
-    if (croppedBytes == null || !mounted) return;
-
-    if (isFront) {
-      provider.setFrontImage(
-        croppedBytes,
-        provider.frontFilename ?? 'front_side.jpg',
-        wasCropped: true,
-        rawBytes: raw,
-      );
-    } else {
-      provider.setBackImage(
-        croppedBytes,
-        provider.backFilename ?? 'back_side.jpg',
-        wasCropped: true,
-        rawBytes: raw,
-      );
-    }
-  }
-
   Future<void> _pickFromGallery({required bool isFront}) async {
     try {
       final XFile? file = await _picker.pickImage(
@@ -306,6 +268,7 @@ class _ScanCardPageState extends State<ScanCardPage> {
           rawBytes: data.fullImageBytes,
           detectedCorners: data.detectedCorners,
         );
+        await _runOcrScan();
       } else {
         provider.setBackImage(
           data.bytes,
@@ -624,25 +587,7 @@ class _ScanCardPageState extends State<ScanCardPage> {
                   onAddContactTap: _openAddContact,
                 ),
                 const SizedBox(height: 16),
-                CardSidePickerCard(
-                  title: 'Business Card',
-                  subtitle: 'Capture or upload a clear business card photo',
-                  isRequired: true,
-                  imageBytes: provider.frontBytes,
-                  filename: provider.frontFilename,
-                  isBusy: provider.isScanning ||
-                      provider.isSaving ||
-                      _isProcessingImage,
-                  showCameraButton: true,
-                  onCameraTap: () => _openCameraScanner(isFront: true),
-                  onGalleryTap: () => _pickFromGallery(isFront: true),
-                  onCropTap: provider.hasFrontImage
-                      ? () => _openCropEditor(isFront: true)
-                      : null,
-                  onRemoveTap: provider.removeFrontImage,
-                ),
                 if (_isProcessingImage) ...[
-                  const SizedBox(height: 12),
                   const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -662,29 +607,95 @@ class _ScanCardPageState extends State<ScanCardPage> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 14),
                 ],
-                const SizedBox(height: 16),
                 if (provider.ocrError != null) ...[
                   _StatusBanner(message: provider.ocrError!, isError: true),
                   const SizedBox(height: 14),
                 ],
-                BrandButton(
-                  label: 'Scan Business Card',
-                  isLoading: provider.isScanning,
-                  onPressed:
-                      provider.hasFrontImage && !provider.isScanning
-                          ? _runOcrScan
-                          : null,
-                ),
                 if (provider.isScanning) ...[
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Running Smart OCR and combining card details...',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSecondary,
-                      fontWeight: FontWeight.w500,
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2.2),
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          'Extracting card details...',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else if (provider.extractedResult != null) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: (provider.isSaving || _isProcessingImage)
+                          ? null
+                          : () => _openCameraScanner(isFront: true),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: AppColors.surfaceWhite,
+                        foregroundColor: AppColors.indigoPrimary,
+                        side: const BorderSide(color: AppColors.borderStrong),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.camera_alt_rounded, size: 20),
+                      label: const Text(
+                        'Retake',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  BrandButton(
+                    label: 'Scan Business Card',
+                    isLoading: false,
+                    onPressed: _isProcessingImage
+                        ? null
+                        : () => provider.hasFrontImage
+                            ? _runOcrScan()
+                            : _openCameraScanner(isFront: true),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _isProcessingImage
+                          ? null
+                          : () => _pickFromGallery(isFront: true),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: AppColors.surfaceWhite,
+                        foregroundColor: AppColors.textPrimary,
+                        side: const BorderSide(color: AppColors.borderLight),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.photo_library_outlined, size: 20),
+                      label: const Text(
+                        'Choose from Gallery',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
                     ),
                   ),
                 ],

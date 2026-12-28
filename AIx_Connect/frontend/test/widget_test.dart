@@ -768,7 +768,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.text('Smart Business Card Scanner'), findsOneWidget);
-    expect(find.text('Business Card'), findsOneWidget);
+    expect(find.text('Scan Business Card'), findsOneWidget);
     expect(find.text('Back Side of Business Card'), findsNothing);
 
     // Valid 1x1 PNG bytes
@@ -783,6 +783,7 @@ void main() {
     await tester.ensureVisible(find.text('Scan Business Card'));
     await tester.tap(find.text('Scan Business Card'));
     await tester.pumpAndSettle();
+    expect(find.text('Retake'), findsOneWidget);
     expect(find.text('Extracted Contact Details (Editable)'), findsOneWidget);
     expect(find.text('Rohan Sharma'), findsOneWidget);
 
