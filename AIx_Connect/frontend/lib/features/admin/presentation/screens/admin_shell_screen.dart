@@ -1209,7 +1209,11 @@ class _AdminSystemHealthViewState extends State<_AdminSystemHealthView> {
                             color:
                                 e.value ? AppColors.success : AppColors.error,
                           ),
-                          label: Text(e.key),
+                          label: Text(
+                            e.key == 'gemini_configured'
+                                ? 'ai_configured'
+                                : e.key,
+                          ),
                         ),
                       )
                       .toList(),

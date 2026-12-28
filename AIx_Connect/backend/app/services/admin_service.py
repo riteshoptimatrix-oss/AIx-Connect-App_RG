@@ -1371,7 +1371,7 @@ class AdminService:
             app_version=settings.APP_VERSION,
             collection_counts=counts,
             services={
-                "gemini_configured": bool((settings.GEMINI_API_KEY or "").strip()),
+                "ai_configured": bool((settings.GEMINI_API_KEY or "").strip()),
                 "leadfinder_configured": active_lf_users > 0,
                 "nominatim_enabled": True,
                 "arcgis_geocoder_enabled": bool(settings.ARCGIS_GEOCODER_ENABLED),
