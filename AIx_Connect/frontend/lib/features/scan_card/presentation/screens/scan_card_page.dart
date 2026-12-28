@@ -361,6 +361,105 @@ class _ScanCardPageState extends State<ScanCardPage> {
         .toList();
 
     final provider = context.read<ScanCardProvider>();
+    String? overrideContactId;
+
+    if (provider.savedContact == null) {
+      final dup = await provider.checkDuplicate(
+        email: _emailController.text,
+        phoneNumbers: phones,
+      );
+      if (!mounted) return;
+
+      if (dup.isDuplicate && dup.existing != null) {
+        final existing = dup.existing!;
+        final matchLabel = dup.matchReason == 'email'
+            ? 'email address'
+            : 'phone number';
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Contact Already Exists'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'A contact with the same $matchLabel is already in your Contacts:',
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.borderLight),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        existing.fullName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      if (existing.company.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          existing.company,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                      if (existing.phoneNumbers.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          existing.phoneNumbers.first,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Would you like to update the existing contact or create a new entry?',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop('cancel'),
+                child: const Text('Cancel'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(ctx).pop('create_new'),
+                child: const Text('Create New'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop('update_existing'),
+                child: const Text('Update Existing'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || choice == null || choice == 'cancel') {
+          return;
+        }
+        if (choice == 'update_existing') {
+          overrideContactId = existing.id;
+        }
+      }
+    }
+
     final ok = await provider.saveOrUpdateContact(
       fullName: _nameController.text,
       company: _companyController.text,
@@ -372,6 +471,7 @@ class _ScanCardPageState extends State<ScanCardPage> {
       otherInfo: _otherInfoController.text,
       area: _areaController.text,
       plotNo: _plotNoController.text,
+      overrideContactId: overrideContactId,
     );
 
     if (!mounted) return;

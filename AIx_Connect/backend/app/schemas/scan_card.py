@@ -115,6 +115,7 @@ class ScannedContactResponse(ScannedContactBase):
     raw_back_text: str = ""
     is_scanned_card: bool = True
     lead_source: str = ""
+    card_image_url: str = ""
     external_lead_id: str = ""
     lead_category: str = ""
     synced_at: Optional[datetime] = None
@@ -122,3 +123,18 @@ class ScannedContactResponse(ScannedContactBase):
     share_url: str = ""
     created_at: datetime
     updated_at: datetime
+
+
+class DuplicateCheckRequest(BaseModel):
+    """Payload to check if a scanned contact already exists."""
+
+    email: str = Field(default="", max_length=254)
+    phone_numbers: List[str] = Field(default_factory=list, max_length=10)
+
+
+class DuplicateCheckResponse(BaseModel):
+    """Result of checking whether a contact with same email/phone exists."""
+
+    is_duplicate: bool = False
+    match_reason: str = ""
+    existing_contact: Optional[ScannedContactResponse] = None

@@ -78,6 +78,7 @@ class SavedScannedContact {
     this.syncedAt,
     this.shareToken = '',
     this.shareUrl = '',
+    this.cardImageUrl = '',
     required this.createdAt,
     required this.updatedAt,
   });
@@ -106,7 +107,10 @@ class SavedScannedContact {
   final DateTime? syncedAt;
   final String shareToken;
   final String shareUrl;
+  final String cardImageUrl;
   final DateTime createdAt;
+
+  bool get hasCardImage => cardImageUrl.isNotEmpty;
 
   String get effectiveLeadSource {
     if (leadSource.isNotEmpty) return leadSource;
@@ -179,6 +183,7 @@ class SavedScannedContact {
           rawSyncedAt is String ? DateTime.tryParse(rawSyncedAt) : null,
       shareToken: (json['share_token'] ?? '').toString(),
       shareUrl: (json['share_url'] ?? '').toString(),
+      cardImageUrl: (json['card_image_url'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ??
           DateTime.now(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ??

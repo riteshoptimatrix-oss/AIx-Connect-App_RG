@@ -229,6 +229,24 @@ class ScanCardProvider extends ChangeNotifier {
     }
   }
 
+  Future<({bool isDuplicate, String matchReason, SavedScannedContact? existing})>
+      checkDuplicate({
+    required String email,
+    required List<String> phoneNumbers,
+  }) async {
+    if (email.trim().isEmpty && phoneNumbers.isEmpty) {
+      return (isDuplicate: false, matchReason: '', existing: null);
+    }
+    try {
+      return await repository.checkDuplicateContact(
+        email: email,
+        phoneNumbers: phoneNumbers,
+      );
+    } catch (_) {
+      return (isDuplicate: false, matchReason: '', existing: null);
+    }
+  }
+
   Future<bool> saveOrUpdateContact({
     required String fullName,
     required String company,
@@ -240,6 +258,7 @@ class ScanCardProvider extends ChangeNotifier {
     required String otherInfo,
     String area = '',
     String plotNo = '',
+    String? overrideContactId,
   }) async {
     if (_isSaving) return false;
 
@@ -250,9 +269,10 @@ class ScanCardProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (_savedContact != null) {
-        final updated = await repository.updateContact(
-          contactId: _savedContact!.id,
+      final targetUpdateId = overrideContactId ?? _savedContact?.id;
+      if (targetUpdateId != null && targetUpdateId.isNotEmpty) {
+        var updated = await repository.updateContact(
+          contactId: targetUpdateId,
           fullName: fullName,
           company: company,
           designation: designation,
@@ -264,11 +284,12 @@ class ScanCardProvider extends ChangeNotifier {
           area: area,
           plotNo: plotNo,
         );
+        updated = await _uploadCardImageIfAvailable(updated);
         _savedContact = updated;
         _saveSuccessMessage =
             'Contact updated successfully (ID: ${updated.id}).';
       } else {
-        final saved = await repository.saveContact(
+        var saved = await repository.saveContact(
           fullName: fullName,
           company: company,
           designation: designation,
@@ -283,6 +304,7 @@ class ScanCardProvider extends ChangeNotifier {
           rawBackText: _extractedResult?.rawBackText ?? '',
           clientRequestId: _activeClientRequestId,
         );
+        saved = await _uploadCardImageIfAvailable(saved);
         _savedContact = saved;
         _saveSuccessMessage =
             'Contact saved to your network (ID: ${saved.id}).';
@@ -304,6 +326,22 @@ class ScanCardProvider extends ChangeNotifier {
       _isSaving = false;
       notifyListeners();
       return false;
+    }
+  }
+
+  Future<SavedScannedContact> _uploadCardImageIfAvailable(
+    SavedScannedContact contact,
+  ) async {
+    if (_frontBytes == null || _frontBytes!.isEmpty) return contact;
+    try {
+      return await repository.uploadCardImage(
+        contactId: contact.id,
+        bytes: _frontBytes!,
+        filename: _frontFilename ?? 'card_front.jpg',
+      );
+    } catch (_) {
+      // Do not fail contact save if card image upload fails
+      return contact;
     }
   }
 }

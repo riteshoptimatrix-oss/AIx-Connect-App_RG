@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/config/app_config.dart';
+import '../../../../core/storage/secure_storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
@@ -947,6 +949,10 @@ class _ContactDetailsPage extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (contact.hasCardImage) ...[
+                  const SizedBox(height: 16),
+                  _StoredCardImageSection(cardImageUrl: contact.cardImageUrl),
+                ],
                 const SizedBox(height: 16),
                 Material(
                   color: AppColors.surfaceWhite,
@@ -1132,6 +1138,143 @@ class _DetailInfoTile extends StatelessWidget {
               onPressed: onCopy,
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _StoredCardImageSection extends StatelessWidget {
+  const _StoredCardImageSection({required this.cardImageUrl});
+
+  final String cardImageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedUrl = AppConfig.resolveUrl(cardImageUrl);
+    return Material(
+      color: AppColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.borderLight),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: const [
+                Icon(
+                  Icons.credit_card_rounded,
+                  size: 18,
+                  color: AppColors.indigoPrimary,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  'Scanned Business Card',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Spacer(),
+                Text(
+                  'Tap to zoom',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            FutureBuilder<String?>(
+              future: SecureStorageService().getAccessToken(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const SizedBox(
+                    height: 150,
+                    child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  );
+                }
+                final token = snapshot.data;
+                final headers = token != null && token.isNotEmpty
+                    ? <String, String>{'Authorization': 'Bearer $token'}
+                    : null;
+                return GestureDetector(
+                  onTap: () => _showZoomDialog(context, resolvedUrl, headers),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: double.infinity,
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      color: AppColors.surfaceSubtle,
+                      child: Image.network(
+                        resolvedUrl,
+                        headers: headers,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const SizedBox(
+                          height: 110,
+                          child: Center(
+                            child: Text(
+                              'Card image unavailable',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showZoomDialog(
+    BuildContext context,
+    String resolvedUrl,
+    Map<String, String>? headers,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(12),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.0,
+              child: Center(
+                child: Image.network(
+                  resolvedUrl,
+                  headers: headers,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

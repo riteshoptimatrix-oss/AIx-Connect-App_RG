@@ -1,12 +1,14 @@
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
 from app.schemas.auth import UserResponse
 from app.schemas.scan_card import (
+    DuplicateCheckRequest,
+    DuplicateCheckResponse,
     ScanCardExtractResponse,
     ScanCardParseTextRequest,
     ScannedContactCreate,
@@ -108,6 +110,71 @@ async def save_scanned_contact(
 ) -> ScannedContactResponse:
     current_user, _ = session
     return await service.save_contact(user_id=current_user.id, payload=payload)
+
+
+@router.post(
+    "/check-duplicate",
+    response_model=DuplicateCheckResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Check if a contact with matching email or phone already exists",
+)
+async def check_duplicate_contact(
+    payload: DuplicateCheckRequest,
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    service: ScanCardService = Depends(get_scan_card_service),
+) -> DuplicateCheckResponse:
+    current_user, _ = session
+    return await service.find_duplicate_contact(
+        user_id=current_user.id,
+        email=payload.email,
+        phone_numbers=payload.phone_numbers,
+    )
+
+
+@router.post(
+    "/{contact_id}/card-image",
+    response_model=ScannedContactResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Upload and store the cropped business card image in GridFS for a contact",
+)
+async def upload_contact_card_image(
+    contact_id: str,
+    card_image: UploadFile = File(...),
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    service: ScanCardService = Depends(get_scan_card_service),
+) -> ScannedContactResponse:
+    current_user, _ = session
+    raw_bytes, ext = await validate_and_read_image(card_image, "card_image")
+    content_type = "image/png" if ext == ".png" else "image/jpeg"
+    return await service.upload_card_image(
+        user_id=current_user.id,
+        contact_id=contact_id,
+        image_bytes=raw_bytes,
+        content_type=content_type,
+        filename=card_image.filename or f"card{ext}",
+    )
+
+
+@router.get(
+    "/{contact_id}/card-image",
+    status_code=status.HTTP_200_OK,
+    summary="Stream the stored business card image from GridFS",
+)
+async def get_contact_card_image(
+    contact_id: str,
+    session: Tuple[UserResponse, Dict[str, Any]] = Depends(get_current_session),
+    service: ScanCardService = Depends(get_scan_card_service),
+) -> Response:
+    current_user, _ = session
+    data, content_type = await service.stream_card_image(
+        user_id=current_user.id,
+        contact_id=contact_id,
+    )
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.get(

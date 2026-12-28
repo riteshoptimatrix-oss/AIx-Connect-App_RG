@@ -143,4 +143,46 @@ class ScanCardRepository {
     );
     return SavedScannedContact.fromJson(json);
   }
+
+  Future<({bool isDuplicate, String matchReason, SavedScannedContact? existing})>
+      checkDuplicateContact({
+    required String email,
+    required List<String> phoneNumbers,
+  }) async {
+    final json = await apiClient.post(
+      '/scan-card/check-duplicate',
+      requiresAuth: true,
+      body: {
+        'email': email.trim(),
+        'phone_numbers': phoneNumbers,
+      },
+    );
+    final isDup = json['is_duplicate'] as bool? ?? false;
+    final reason = (json['match_reason'] ?? '').toString();
+    final existingJson = json['existing_contact'];
+    final existing = existingJson is Map<String, dynamic>
+        ? SavedScannedContact.fromJson(existingJson)
+        : null;
+    return (isDuplicate: isDup, matchReason: reason, existing: existing);
+  }
+
+  Future<SavedScannedContact> uploadCardImage({
+    required String contactId,
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final encodedId = Uri.encodeComponent(contactId);
+    final json = await apiClient.postMultipart(
+      '/scan-card/$encodedId/card-image',
+      files: {
+        'card_image': MultipartFileData(
+          filename: filename,
+          bytes: bytes,
+          contentType: _mediaTypeForFilename(filename),
+        ),
+      },
+      requiresAuth: true,
+    );
+    return SavedScannedContact.fromJson(json);
+  }
 }

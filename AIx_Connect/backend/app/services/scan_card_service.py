@@ -6,7 +6,7 @@ from typing import Optional, Set, Tuple
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import HTTPException, status
-from motor.motor_asyncio import AsyncIOMotorDatabase
+from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorGridFSBucket
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.models.business_categories import ensure_dynamic_business_category
 from app.models.contact import new_contact_document, serialize_contact_document
 from app.schemas.scan_card import (
+    DuplicateCheckResponse,
     ScannedContactCreate,
     ScannedContactResponse,
     ScannedContactUpdate,
@@ -48,6 +49,7 @@ class ScanCardService:
     def __init__(self, db: AsyncIOMotorDatabase) -> None:
         self.db = db
         self.contacts = db["contacts"]
+        self.card_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="card_images")
 
     def _schedule_playwright_enrichment(
         self,
@@ -382,6 +384,128 @@ class ScanCardService:
                 need_coords=(latitude is None or longitude is None or location_precision != "exact"),
             )
         return ScannedContactResponse(**serialize_contact_document(updated))
+
+    async def upload_card_image(
+        self,
+        *,
+        user_id: str,
+        contact_id: str,
+        image_bytes: bytes,
+        content_type: str,
+        filename: str,
+    ) -> ScannedContactResponse:
+        object_id = self._parse_object_id(contact_id)
+        existing = await self.contacts.find_one({"_id": object_id, "user_id": user_id})
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Scanned contact not found.",
+            )
+
+        old_gridfs_id = str(existing.get("card_image_gridfs_id") or "").strip()
+        gridfs_oid = await self.card_bucket.upload_from_stream(
+            filename or "business_card.jpg",
+            image_bytes,
+            metadata={"user_id": user_id, "contact_id": str(object_id), "content_type": content_type},
+        )
+
+        updated = await self.contacts.find_one_and_update(
+            {"_id": object_id, "user_id": user_id},
+            {
+                "$set": {
+                    "card_image_gridfs_id": str(gridfs_oid),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if old_gridfs_id:
+            try:
+                await self.card_bucket.delete(ObjectId(old_gridfs_id))
+            except Exception:
+                pass
+        return ScannedContactResponse(**serialize_contact_document(updated))
+
+    async def stream_card_image(
+        self,
+        *,
+        user_id: str,
+        contact_id: str,
+    ) -> Tuple[bytes, str]:
+        object_id = self._parse_object_id(contact_id)
+        doc = await self.contacts.find_one({"_id": object_id, "user_id": user_id})
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Contact not found.",
+            )
+        gridfs_id = str(doc.get("card_image_gridfs_id") or "").strip()
+        if not gridfs_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No card image stored for this contact.",
+            )
+        try:
+            stream = await self.card_bucket.open_download_stream(ObjectId(gridfs_id))
+            data = await stream.read()
+            meta = stream.metadata or {}
+            content_type = str(meta.get("content_type") or "image/jpeg")
+            return data, content_type
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Stored card image could not be loaded.",
+            ) from exc
+
+    async def find_duplicate_contact(
+        self,
+        *,
+        user_id: str,
+        email: str = "",
+        phone_numbers: Optional[list[str]] = None,
+    ) -> DuplicateCheckResponse:
+        norm_email = (email or "").strip().lower()
+        target_phones: set[str] = set()
+        for raw in phone_numbers or []:
+            digits = "".join(ch for ch in raw if ch.isdigit())
+            if len(digits) >= 7:
+                target_phones.add(digits[-10:] if len(digits) > 10 else digits)
+
+        if not norm_email and not target_phones:
+            return DuplicateCheckResponse(is_duplicate=False)
+
+        if norm_email:
+            email_match = await self.contacts.find_one(
+                {"user_id": user_id, "email": norm_email}
+            )
+            if email_match is not None:
+                return DuplicateCheckResponse(
+                    is_duplicate=True,
+                    match_reason=f"Email '{norm_email}' already exists",
+                    existing_contact=ScannedContactResponse(
+                        **serialize_contact_document(email_match)
+                    ),
+                )
+
+        if target_phones:
+            cursor = self.contacts.find(
+                {"user_id": user_id, "phone_numbers": {"$exists": True, "$ne": []}}
+            )
+            async for doc in cursor:
+                for p in doc.get("phone_numbers") or []:
+                    digits = "".join(ch for ch in str(p) if ch.isdigit())
+                    if len(digits) >= 7:
+                        key = digits[-10:] if len(digits) > 10 else digits
+                        if key in target_phones:
+                            return DuplicateCheckResponse(
+                                is_duplicate=True,
+                                match_reason=f"Phone number '{p}' already exists",
+                                existing_contact=ScannedContactResponse(
+                                    **serialize_contact_document(doc)
+                                ),
+                            )
+
+        return DuplicateCheckResponse(is_duplicate=False)
 
     @staticmethod
     def _parse_object_id(contact_id: str) -> ObjectId:

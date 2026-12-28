@@ -47,6 +47,7 @@ def new_contact_document(
     location_source: str = "",
     raw_front_text: str = "",
     raw_back_text: str = "",
+    card_image_gridfs_id: str = "",
     is_scanned_card: bool = True,
     client_request_id: Optional[str] = None,
     share_token: Optional[str] = None,
@@ -87,6 +88,7 @@ def new_contact_document(
         "location_source": location_source.strip().lower(),
         "raw_front_text": raw_front_text.strip(),
         "raw_back_text": raw_back_text.strip(),
+        "card_image_gridfs_id": (card_image_gridfs_id or "").strip(),
         "is_scanned_card": is_scanned_card,
         "lead_source": resolved_source,
         "lead_sources": [resolved_source],
@@ -112,9 +114,15 @@ def serialize_contact_document(doc: Dict[str, Any]) -> Dict[str, Any]:
     raw_source = str(doc.get("lead_source") or "").strip().lower()
     if not raw_source:
         raw_source = LEAD_SOURCE_SCANNED_CARD if is_scanned else LEAD_SOURCE_MANUAL
+    card_gridfs_id = str(doc.get("card_image_gridfs_id") or "").strip()
+    id_str = str(contact_id) if isinstance(contact_id, ObjectId) else str(contact_id)
+    card_image_url = (
+        f"/api/v1/scan-card/{id_str}/card-image" if card_gridfs_id else ""
+    )
     return {
-        "id": str(contact_id) if isinstance(contact_id, ObjectId) else str(contact_id),
+        "id": id_str,
         "user_id": str(doc["user_id"]),
+        "card_image_url": card_image_url,
         "full_name": doc.get("full_name", ""),
         "company": doc.get("company", ""),
         "designation": doc.get("designation", ""),
