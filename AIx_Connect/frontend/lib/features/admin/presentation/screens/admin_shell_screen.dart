@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -42,6 +43,52 @@ class AdminShellScreen extends StatefulWidget {
 class _AdminShellScreenState extends State<AdminShellScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AdminSection _section = AdminSection.dashboard;
+  final List<AdminSection> _sectionHistory = [];
+  DateTime? _lastBackPressedAt;
+
+  void _navigateToSection(AdminSection next) {
+    if (next == _section) return;
+    setState(() {
+      if (_sectionHistory.isEmpty || _sectionHistory.last != _section) {
+        _sectionHistory.add(_section);
+        if (_sectionHistory.length > 20) {
+          _sectionHistory.removeAt(0);
+        }
+      }
+      _section = next;
+    });
+  }
+
+  void _handleSystemBack() {
+    if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (_sectionHistory.isNotEmpty) {
+      final prev = _sectionHistory.removeLast();
+      setState(() => _section = prev);
+      return;
+    }
+    if (_section != AdminSection.dashboard) {
+      setState(() => _section = AdminSection.dashboard);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackPressedAt == null ||
+        now.difference(_lastBackPressedAt!) > const Duration(seconds: 2)) {
+      _lastBackPressedAt = now;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Press back again to exit'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+    SystemNavigator.pop();
+  }
 
   Future<void> _logout() async {
     resetUserSessionProviders(context);
@@ -57,7 +104,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
     switch (_section) {
       case AdminSection.dashboard:
         return _AdminDashboardView(
-          onNavigate: (s) => setState(() => _section = s),
+          onNavigate: _navigateToSection,
         );
       case AdminSection.users:
         return const AdminUsersView();
@@ -87,7 +134,13 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleSystemBack();
+      },
+      child: Scaffold(
       key: _scaffoldKey,
       extendBodyBehindAppBar: true,
       appBar: PreferredSize(
@@ -220,7 +273,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
                           ),
                         ),
                         onTap: () {
-                          setState(() => _section = s);
+                          _navigateToSection(s);
                           Navigator.of(context).pop();
                         },
                       ),
@@ -335,6 +388,7 @@ class _AdminShellScreenState extends State<AdminShellScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -34,6 +35,8 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _currentIndex;
+  final List<int> _tabHistory = [];
+  DateTime? _lastBackPressedAt;
   int _scanLaunchToken = 0;
   String? _mapAreaFilter;
   StreamSubscription<Uri>? _linkSub;
@@ -113,11 +116,52 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void _navigateToTab(int index) {
     if (index < 0 || index > 5) return;
     setState(() {
+      if (index != _currentIndex) {
+        if (_tabHistory.isEmpty || _tabHistory.last != _currentIndex) {
+          _tabHistory.add(_currentIndex);
+          if (_tabHistory.length > 20) {
+            _tabHistory.removeAt(0);
+          }
+        }
+      }
       if (index == 2) {
         _scanLaunchToken++;
       }
       _currentIndex = index;
     });
+  }
+
+  void _handleSystemBack() {
+    if (_tabHistory.isNotEmpty) {
+      final prev = _tabHistory.removeLast();
+      setState(() {
+        _currentIndex = prev;
+      });
+      return;
+    }
+    if (_currentIndex != 0) {
+      setState(() {
+        _currentIndex = 0;
+      });
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_lastBackPressedAt == null ||
+        now.difference(_lastBackPressedAt!) > const Duration(seconds: 2)) {
+      _lastBackPressedAt = now;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Press back again to exit'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+
+    SystemNavigator.pop();
   }
 
   void _openMapWithFilter(String? areaFilter) {
@@ -213,7 +257,13 @@ class _MainShellScreenState extends State<MainShellScreen> {
       size: 36,
     );
 
-    return LayoutBuilder(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleSystemBack();
+      },
+      child: LayoutBuilder(
       builder: (context, constraints) {
         final isTabletOrDesktop = constraints.maxWidth >= 840;
         final isExtendedRail = constraints.maxWidth >= 1140;
@@ -468,6 +518,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           ),
         );
       },
+      ),
     );
   }
 }
