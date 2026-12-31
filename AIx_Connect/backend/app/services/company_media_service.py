@@ -9,6 +9,10 @@ from fastapi import HTTPException, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorGridFSBucket
 from pymongo import DESCENDING, ReturnDocument
 
+from app.core.upload_security import (
+    read_upload_with_limit,
+    validate_company_media_upload,
+)
 from app.models.company_media import (
     VALID_VISIBILITIES,
     VISIBILITY_NETWORK,
@@ -112,17 +116,11 @@ class CompanyMediaService:
         visibility: str = VISIBILITY_NETWORK,
         contact_id: Optional[str] = None,
     ) -> CompanyMediaItem:
-        raw_bytes = await file.read()
-        if not raw_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded file is empty.",
-            )
-        if len(raw_bytes) > MAX_COMPANY_MEDIA_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="File exceeds the 15 MB upload limit.",
-            )
+        raw_bytes = await read_upload_with_limit(
+            file,
+            max_bytes=MAX_COMPANY_MEDIA_BYTES,
+            label="Media file",
+        )
 
         clean_contact_id: Optional[str] = None
         if contact_id and contact_id.strip():
@@ -140,8 +138,11 @@ class CompanyMediaService:
                 )
             clean_contact_id = contact_id.strip()
 
-        filename = (file.filename or "upload").strip()
-        content_type = (file.content_type or "application/octet-stream").strip()
+        filename, content_type = validate_company_media_upload(
+            filename=file.filename or "upload",
+            content_type=file.content_type or "application/octet-stream",
+            raw_bytes=raw_bytes,
+        )
         resolved_type = detect_media_type(filename, content_type, media_type)
         resolved_vis = (
             visibility.strip().lower()

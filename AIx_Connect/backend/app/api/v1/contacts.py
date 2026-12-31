@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from pymongo import DESCENDING
 
 from app.api.v1.auth import get_current_session
+from app.core.upload_security import read_upload_with_limit
 from app.database.mongodb import get_database
 from app.models.contact import serialize_contact_document
 from app.schemas.auth import MessageResponse, UserResponse
@@ -202,17 +203,11 @@ async def import_contacts(
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> ImportContactsResponse:
     current_user, _ = session
-    content = await file.read()
-    if not content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty.",
-        )
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size must be under 10 MB.",
-        )
+    content = await read_upload_with_limit(
+        file,
+        max_bytes=10 * 1024 * 1024,
+        label="File",
+    )
 
     try:
         result = await import_contacts_from_bytes(

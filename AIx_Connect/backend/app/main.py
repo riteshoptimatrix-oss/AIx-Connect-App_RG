@@ -9,6 +9,10 @@ from fastapi.responses import HTMLResponse
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.security_middleware import (
+    RequestSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.database.mongodb import mongodb
 
 logging.basicConfig(
@@ -51,11 +55,21 @@ def _warm_ocr_engine() -> None:
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
+    is_prod = settings.ENVIRONMENT.strip().lower() == "production"
+
+    if is_prod and not (settings.INTEGRATION_ENCRYPTION_KEY or "").strip():
+        logger.warning(
+            "INTEGRATION_ENCRYPTION_KEY is not set in production; "
+            "falling back to derived key from JWT_SECRET_KEY."
+        )
 
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
-        debug=settings.DEBUG,
+        debug=False if is_prod else settings.DEBUG,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -65,6 +79,11 @@ def create_app() -> FastAPI:
         else None
     )
 
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        RequestSizeLimitMiddleware,
+        max_body_bytes=settings.MAX_REQUEST_BODY_BYTES,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

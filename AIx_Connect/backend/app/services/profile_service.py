@@ -7,6 +7,7 @@ from fastapi import HTTPException, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorGridFSBucket
 from pymongo import ASCENDING, ReturnDocument
 
+from app.core.upload_security import read_upload_with_limit, validate_image_bytes
 from app.models.business_categories import (
     DEFAULT_BUSINESS_CATEGORIES,
     ensure_business_categories_seeded,
@@ -183,17 +184,16 @@ class ProfileService:
                 detail="Unsupported image format. Please upload JPG, PNG, WebP, or GIF.",
             )
 
-        raw_bytes = await file.read()
-        if not raw_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded image file is empty.",
-            )
-        if len(raw_bytes) > MAX_AVATAR_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="Profile image must be 5 MB or smaller.",
-            )
+        raw_bytes = await read_upload_with_limit(
+            file,
+            max_bytes=MAX_AVATAR_BYTES,
+            label="Profile image",
+        )
+        content_type = validate_image_bytes(
+            raw_bytes,
+            allowed_formats={"JPEG", "PNG", "WEBP", "GIF"},
+            label="profile image",
+        )
 
         old_file_id = existing.get("avatar_file_id")
         if old_file_id:

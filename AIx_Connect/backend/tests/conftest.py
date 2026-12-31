@@ -17,6 +17,7 @@ os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
 os.environ.setdefault("PLAYWRIGHT_LOCATION_ENABLED", "false")
 
 from app.core.config import get_settings  # noqa: E402
+from app.core.rate_limit import auth_rate_limiter  # noqa: E402
 from app.database.mongodb import mongodb  # noqa: E402
 from app.main import create_app  # noqa: E402
 
@@ -25,6 +26,7 @@ from app.main import create_app  # noqa: E402
 async def client() -> AsyncIterator[AsyncClient]:
     """Provide an AsyncClient wired to the FastAPI app and a clean test MongoDB."""
     get_settings.cache_clear()
+    auth_rate_limiter.reset()
     app = create_app()
     async with LifespanManager(app) as manager:
         db = mongodb.get_database()

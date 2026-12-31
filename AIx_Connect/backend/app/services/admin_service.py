@@ -14,6 +14,7 @@ from pymongo import ASCENDING, DESCENDING, ReturnDocument
 
 from app.core.config import get_settings
 from app.core.security import hash_password, verify_password
+from app.core.upload_security import sanitize_spreadsheet_cell
 from app.models.activity_log import serialize_activity_log
 from app.models.notification import (
     NOTIFICATION_TYPE_ADMIN_BROADCAST,
@@ -538,12 +539,18 @@ class AdminService:
                 )
             updates["is_active"] = payload.is_active
 
+        inc_updates: Dict[str, Any] = {}
         if payload.password is not None and payload.password.strip():
             updates["password_hash"] = hash_password(payload.password.strip())
+            inc_updates["token_version"] = 1
+
+        update_op: Dict[str, Any] = {"$set": updates}
+        if inc_updates:
+            update_op["$inc"] = inc_updates
 
         updated = await self.users.find_one_and_update(
             {"_id": oid},
-            {"$set": updates},
+            update_op,
             return_document=ReturnDocument.AFTER,
         )
         if updated is None:
@@ -870,15 +877,15 @@ class AdminService:
         for item in res.items:
             writer.writerow(
                 [
-                    item.created_at.isoformat(),
-                    item.action,
-                    item.module,
-                    item.status,
-                    item.user_name,
-                    item.user_email,
-                    item.user_id or "",
-                    item.detail,
-                    item.ip_address,
+                    sanitize_spreadsheet_cell(item.created_at.isoformat()),
+                    sanitize_spreadsheet_cell(item.action),
+                    sanitize_spreadsheet_cell(item.module),
+                    sanitize_spreadsheet_cell(item.status),
+                    sanitize_spreadsheet_cell(item.user_name),
+                    sanitize_spreadsheet_cell(item.user_email),
+                    sanitize_spreadsheet_cell(item.user_id or ""),
+                    sanitize_spreadsheet_cell(item.detail),
+                    sanitize_spreadsheet_cell(item.ip_address),
                 ]
             )
         return buf.getvalue()
@@ -1400,7 +1407,8 @@ class AdminService:
                 "$set": {
                     "password_hash": hash_password(payload.new_password),
                     "updated_at": datetime.now(timezone.utc),
-                }
+                },
+                "$inc": {"token_version": 1},
             },
         )
         await log_activity(

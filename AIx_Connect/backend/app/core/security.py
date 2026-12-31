@@ -38,6 +38,7 @@ def needs_rehash(password_hash: str) -> bool:
 def create_access_token(
     subject: str,
     expires_delta: timedelta | None = None,
+    token_version: int = 0,
 ) -> Tuple[str, str, datetime]:
     """Create a signed JWT access token.
 
@@ -55,6 +56,7 @@ def create_access_token(
         "sub": subject,
         "jti": jti,
         "type": "access",
+        "tv": int(token_version),
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }

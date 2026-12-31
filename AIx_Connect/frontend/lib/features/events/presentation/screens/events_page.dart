@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../data/models/event_models.dart';
 import '../providers/events_provider.dart';
@@ -170,8 +171,8 @@ class _EventFeedCard extends StatelessWidget {
               if (coverUrl.isNotEmpty)
                 SizedBox(
                   height: 160,
-                  child: Image.network(
-                    coverUrl,
+                  child: AuthNetworkImage(
+                    url: coverUrl,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => Container(
                       color: AppColors.surfaceSubtle,

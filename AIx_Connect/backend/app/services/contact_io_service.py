@@ -10,6 +10,7 @@ from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, Field
 from pymongo import DESCENDING
 
+from app.core.upload_security import sanitize_spreadsheet_cell
 from app.models.contact import (
     LEAD_SOURCE_CSV_IMPORT,
     build_lead_share_url,
@@ -312,20 +313,20 @@ async def export_contacts_bytes(
         token = str(s.get("share_token") or "")
         rows.append(
             [
-                s["full_name"],
-                s["company"],
-                s["designation"],
-                ", ".join(s["phone_numbers"]),
-                s["email"],
-                s["website"],
-                s["address"],
-                s["area"],
-                s["plot_no"],
-                s["other_info"],
+                sanitize_spreadsheet_cell(s["full_name"]),
+                sanitize_spreadsheet_cell(s["company"]),
+                sanitize_spreadsheet_cell(s["designation"]),
+                sanitize_spreadsheet_cell(", ".join(s["phone_numbers"])),
+                sanitize_spreadsheet_cell(s["email"]),
+                sanitize_spreadsheet_cell(s["website"]),
+                sanitize_spreadsheet_cell(s["address"]),
+                sanitize_spreadsheet_cell(s["area"]),
+                sanitize_spreadsheet_cell(s["plot_no"]),
+                sanitize_spreadsheet_cell(s["other_info"]),
                 s["latitude"] if s["latitude"] is not None else "",
                 s["longitude"] if s["longitude"] is not None else "",
-                s["map_url"],
-                build_lead_share_url(token),
+                sanitize_spreadsheet_cell(s["map_url"]),
+                sanitize_spreadsheet_cell(build_lead_share_url(token)),
             ]
         )
 

@@ -1,10 +1,12 @@
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.api.v1.auth import get_current_session
+from app.core.config import get_settings
+from app.core.rate_limit import auth_rate_limiter, get_client_ip
 from app.database.mongodb import get_database
 from app.models.user import ROLE_ADMIN
 from app.schemas.admin import (
@@ -338,10 +340,18 @@ async def admin_system_health(
 
 @router.post("/settings/change-password", response_model=MessageResponse)
 async def admin_change_password(
+    request: Request,
     payload: AdminChangePasswordRequest,
     admin: UserResponse = Depends(require_admin),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> MessageResponse:
+    if get_settings().RATE_LIMIT_ENABLED:
+        await auth_rate_limiter.check(
+            f"admin_pw:{get_client_ip(request)}:{admin.id}",
+            limit=5,
+            window_seconds=60,
+            detail="Too many password change attempts. Please try again later.",
+        )
     await _svc(db).change_password(payload, admin)
     return MessageResponse(message="Admin password updated successfully.")
 

@@ -7,6 +7,7 @@ from fastapi import (
     Depends,
     File,
     Form,
+    Header,
     Query,
     UploadFile,
     status,
@@ -18,6 +19,7 @@ from app.api.v1.auth import get_current_session
 from app.database.mongodb import get_database
 from app.schemas.auth import MessageResponse, UserResponse
 from app.schemas.event import EventItem, EventsListResponse
+from app.services.auth_service import AuthService
 from app.services.events_service import EventsService
 
 router = APIRouter(prefix="/events", tags=["Events & Discovery"])
@@ -154,6 +156,19 @@ async def get_event_detail(
     )
 
 
+async def _resolve_optional_viewer_id(
+    authorization: Optional[str] = Header(default=None),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> Optional[str]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    raw_token = authorization[7:].strip()
+    if not raw_token:
+        return None
+    user, _ = await AuthService(db).verify_token_and_get_user(raw_token)
+    return user.id
+
+
 @router.get(
     "/{event_id}/cover",
     status_code=status.HTTP_200_OK,
@@ -161,13 +176,17 @@ async def get_event_detail(
 )
 async def get_event_cover(
     event_id: str,
+    viewer_id: Optional[str] = Depends(_resolve_optional_viewer_id),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> StreamingResponse:
-    stream, content_type = await _service(db).open_cover_stream(event_id=event_id)
+    stream, content_type = await _service(db).open_cover_stream(
+        event_id=event_id,
+        viewer_id=viewer_id,
+    )
     return StreamingResponse(
         stream,
         media_type=content_type,
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 

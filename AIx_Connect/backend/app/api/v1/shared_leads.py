@@ -173,7 +173,7 @@ def render_shared_lead_html(doc: Dict[str, Any]) -> HTMLResponse:
     deep_link = f"aixconnect://lead/{html.escape(lead.share_token)}"
 
     maps_href = ""
-    if lead.map_url:
+    if lead.map_url and lead.map_url.lower().startswith(("http://", "https://")):
         maps_href = html.escape(lead.map_url)
     elif lead.latitude is not None and lead.longitude is not None:
         maps_href = f"https://www.google.com/maps/search/?api=1&query={lead.latitude},{lead.longitude}"

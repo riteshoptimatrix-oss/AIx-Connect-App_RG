@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
 import '../../../connections/data/models/connection_models.dart';
@@ -980,8 +981,8 @@ class _MapPageState extends State<MapPage> {
                       leading: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: coverUrl.isNotEmpty
-                            ? Image.network(
-                                coverUrl,
+                            ? AuthNetworkImage(
+                                url: coverUrl,
                                 width: 46,
                                 height: 46,
                                 fit: BoxFit.cover,
@@ -2579,8 +2580,8 @@ class _EventImagePinMarker extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(13.5),
                 child: coverUrl.isNotEmpty
-                    ? Image.network(
-                        coverUrl,
+                    ? AuthNetworkImage(
+                        url: coverUrl,
                         fit: BoxFit.cover,
                         cacheWidth: 140,
                         cacheHeight: 140,

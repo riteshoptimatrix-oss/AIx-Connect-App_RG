@@ -20,13 +20,17 @@ services:
       - key: JWT_ALGORITHM
         value: HS256
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
-        value: "1440"
+        value: "240"
       - key: GEMINI_MODEL
         value: gemini-3-flash-preview
       - key: MONGODB_URL
         sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
+      - key: INTEGRATION_ENCRYPTION_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://aix-connect-app-rg.onrender.com
       - key: GEMINI_API_KEY
         sync: false
       - key: ADMIN_EMAIL

@@ -25,7 +25,11 @@ class MongoDBManager:
     async def connect(self) -> None:
         """Connect to MongoDB, verify connectivity, and ensure required indexes."""
         settings = get_settings()
-        client_kwargs: dict = {"serverSelectionTimeoutMS": 10000}
+        client_kwargs: dict = {
+            "serverSelectionTimeoutMS": 10000,
+            "maxPoolSize": 50,
+            "minPoolSize": 5,
+        }
         if settings.MONGODB_URL.startswith("mongodb+srv://"):
             client_kwargs["tlsCAFile"] = certifi.where()
         self.client = AsyncIOMotorClient(

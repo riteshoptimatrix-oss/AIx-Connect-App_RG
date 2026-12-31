@@ -96,7 +96,7 @@ class AuthService:
             user_name=user_data["full_name"],
             detail="New user account registered.",
         )
-        return self._build_token_response(user_data)
+        return self._build_token_response(user_data, token_version=0)
 
     async def authenticate_user(self, payload: UserLoginRequest) -> AuthTokenResponse:
         user_doc = await self.users.find_one({"email": payload.email})
@@ -157,7 +157,10 @@ class AuthService:
             user_name=user_data["full_name"],
             detail=f"Signed in ({user_data.get('role', 'user')}).",
         )
-        return self._build_token_response(user_data)
+        return self._build_token_response(
+            user_data,
+            token_version=int(user_doc.get("token_version", 0)),
+        )
 
     async def verify_token_and_get_user(
         self, token: str
@@ -207,6 +210,13 @@ class AuthService:
                 detail="This account has been deactivated.",
             )
 
+        if int(payload.get("tv", 0)) != int(user_doc.get("token_version", 0)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been invalidated. Please sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         user_data = serialize_user_document(user_doc)
         return UserResponse(**user_data), payload
 
@@ -246,9 +256,16 @@ class AuthService:
         return candidate
 
     @staticmethod
-    def _build_token_response(user_data: Dict[str, Any]) -> AuthTokenResponse:
+    def _build_token_response(
+        user_data: Dict[str, Any],
+        *,
+        token_version: int = 0,
+    ) -> AuthTokenResponse:
         settings = get_settings()
-        token, _, _ = create_access_token(subject=user_data["id"])
+        token, _, _ = create_access_token(
+            subject=user_data["id"],
+            token_version=token_version,
+        )
         return AuthTokenResponse(
             access_token=token,
             token_type="bearer",

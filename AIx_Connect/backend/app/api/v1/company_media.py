@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.api.v1.auth import get_current_session
+from app.core.upload_security import is_safe_inline_content_type
 from app.database.mongodb import get_database
 from app.schemas.auth import MessageResponse, UserResponse
 from app.schemas.company_media import (
@@ -176,9 +177,11 @@ async def stream_company_media_file(
         viewer_id=viewer.id,
     )
     quoted_name = urllib.parse.quote(item.filename)
+    disposition = "inline" if is_safe_inline_content_type(item.content_type) else "attachment"
     headers = {
-        "Content-Disposition": f"inline; filename*=UTF-8''{quoted_name}",
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quoted_name}",
         "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
     }
     return StreamingResponse(
         chunk_iter,

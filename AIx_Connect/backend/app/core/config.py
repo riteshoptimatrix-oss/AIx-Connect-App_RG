@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=1440, ge=1)
 
+    # Security & Rate Limiting
+    RATE_LIMIT_ENABLED: bool = True
+    LOGIN_RATE_LIMIT_PER_MINUTE: int = Field(default=10, ge=1)
+    REGISTER_RATE_LIMIT_PER_MINUTE: int = Field(default=15, ge=1)
+    MAX_REQUEST_BODY_BYTES: int = Field(default=25 * 1024 * 1024, ge=1024)
+
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:8080"
 
     # Fixed Admin Bootstrap (configured via environment variables)

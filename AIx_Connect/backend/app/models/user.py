@@ -63,6 +63,7 @@ def new_user_document(
         "business_profile_completed": bool(business_profile_completed),
         "business_profile": business_profile,
         "password_hash": password_hash,
+        "token_version": 0,
         "is_active": True,
         "created_at": now,
         "updated_at": now,

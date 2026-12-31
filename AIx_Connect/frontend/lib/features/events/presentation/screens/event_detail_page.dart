@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../auth/presentation/widgets/brand_background.dart';
 import '../../data/models/event_models.dart';
@@ -347,8 +348,8 @@ class _CoverHero extends StatelessWidget {
         boxShadow: AppColors.softShadow(blur: 24, y: 10),
       ),
       child: coverUrl.isNotEmpty
-          ? Image.network(
-              coverUrl,
+          ? AuthNetworkImage(
+              url: coverUrl,
               fit: BoxFit.cover,
               width: double.infinity,
               errorBuilder: (_, _, _) => _placeholder(),

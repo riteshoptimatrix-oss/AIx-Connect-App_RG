@@ -8,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorGridFSBucket
 from pymongo import DESCENDING, ReturnDocument
 
+from app.core.upload_security import read_upload_with_limit, validate_image_bytes
 from app.models.connection import serialize_id
 from app.models.event import (
     EVENT_STATUS_DRAFT,
@@ -248,20 +249,24 @@ class EventsService:
         cover_type = "image/jpeg"
         cover_filename = "cover.jpg"
         if cover_file is not None and cover_file.filename:
-            cover_type = (cover_file.content_type or "image/jpeg").strip().lower()
-            if cover_type == "image/jpg":
-                cover_type = "image/jpeg"
-            if cover_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            raw_ct = (cover_file.content_type or "image/jpeg").strip().lower()
+            if raw_ct == "image/jpg":
+                raw_ct = "image/jpeg"
+            if raw_ct not in ALLOWED_IMAGE_CONTENT_TYPES:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Unsupported cover image format. Use JPG, PNG, WebP, or GIF.",
                 )
-            cover_bytes = await cover_file.read()
-            if cover_bytes and len(cover_bytes) > MAX_EVENT_COVER_BYTES:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail="Event cover image must be 8 MB or smaller.",
-                )
+            cover_bytes = await read_upload_with_limit(
+                cover_file,
+                max_bytes=MAX_EVENT_COVER_BYTES,
+                label="Event cover image",
+            )
+            cover_type = validate_image_bytes(
+                cover_bytes,
+                allowed_formats={"JPEG", "PNG", "WEBP", "GIF"},
+                label="event cover image",
+            )
             cover_filename = (cover_file.filename or "cover.jpg").strip() or "cover.jpg"
 
         res = await self.events.insert_one(doc)
@@ -364,15 +369,35 @@ class EventsService:
         return await self._serialize(doc)
 
     async def open_cover_stream(
-        self, *, event_id: str
+        self, *, event_id: str, viewer_id: Optional[str] = None
     ) -> Tuple[AsyncIterator[bytes], str]:
         oid = self._parse_object_id(event_id, "event ID")
-        doc = await self.events.find_one({"_id": oid}, {"cover_image_file_id": 1})
+        doc = await self.events.find_one(
+            {"_id": oid},
+            {"cover_image_file_id": 1, "creator_id": 1, "status": 1, "visibility": 1},
+        )
         if doc is None or not doc.get("cover_image_file_id"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Event cover image not found.",
             )
+
+        is_public_published = (
+            doc.get("status") == EVENT_STATUS_PUBLISHED
+            and doc.get("visibility") == EVENT_VISIBILITY_PUBLIC
+        )
+        if not is_public_published:
+            if not viewer_id:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authentication required to view this event cover.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            if not await self._can_view_event(doc, viewer_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have permission to view this event cover.",
+                )
 
         raw_file_id = doc["cover_image_file_id"]
         file_oid = (

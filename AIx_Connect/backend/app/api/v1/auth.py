@@ -1,8 +1,11 @@
 from typing import Any, Dict, Tuple
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.core.config import get_settings
+from app.core.rate_limit import auth_rate_limiter, get_client_ip
 
 from app.database.mongodb import get_database
 from app.schemas.auth import (
@@ -40,9 +43,19 @@ async def get_current_session(
     summary="Register a new user account",
 )
 async def register(
+    request: Request,
     payload: UserRegisterRequest,
     auth_service: AuthService = Depends(get_auth_service),
 ) -> AuthTokenResponse:
+    settings = get_settings()
+    if settings.RATE_LIMIT_ENABLED:
+        client_ip = get_client_ip(request)
+        await auth_rate_limiter.check(
+            f"register:{client_ip}",
+            limit=settings.REGISTER_RATE_LIMIT_PER_MINUTE,
+            window_seconds=60,
+            detail="Too many registration attempts. Please try again later.",
+        )
     return await auth_service.register_user(payload)
 
 
@@ -53,9 +66,25 @@ async def register(
     summary="Authenticate user and issue JWT access token",
 )
 async def login(
+    request: Request,
     payload: UserLoginRequest,
     auth_service: AuthService = Depends(get_auth_service),
 ) -> AuthTokenResponse:
+    settings = get_settings()
+    if settings.RATE_LIMIT_ENABLED:
+        client_ip = get_client_ip(request)
+        await auth_rate_limiter.check(
+            f"login:{client_ip}:{payload.email}",
+            limit=settings.LOGIN_RATE_LIMIT_PER_MINUTE,
+            window_seconds=60,
+            detail="Too many login attempts. Please try again later.",
+        )
+        await auth_rate_limiter.check(
+            f"login_ip:{client_ip}",
+            limit=settings.LOGIN_RATE_LIMIT_PER_MINUTE * 6,
+            window_seconds=60,
+            detail="Too many login attempts from this IP. Please try again later.",
+        )
     return await auth_service.authenticate_user(payload)
 
 
