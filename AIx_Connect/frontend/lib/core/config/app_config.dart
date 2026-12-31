@@ -7,7 +7,7 @@ class AppConfig {
   );
 
   static const String defaultProductionApiBaseUrl =
-      'https://aix-connect-app-rg.onrender.com/api/v1';
+      'http://64.227.133.164:9999/api/v1';
 
   static String get apiBaseUrl {
     if (_envApiBaseUrl.isNotEmpty) {
