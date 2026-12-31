@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../data/models/scan_card_models.dart';
 import '../../data/repositories/scan_card_repository.dart';
+import '../../services/card_blur_detector.dart';
 import '../../services/card_frame_analyzer.dart';
 import '../../services/local_card_text_parser.dart';
 import '../../services/on_device_card_ocr_service.dart';
@@ -12,14 +13,20 @@ typedef OnDeviceOcrRunner = Future<ScanCardExtractResult?> Function({
   Uint8List? backBytes,
 });
 
+typedef CardBlurChecker = Future<CardBlurCheckResult> Function(
+  Uint8List imageBytes,
+);
+
 class ScanCardProvider extends ChangeNotifier {
   ScanCardProvider({
     required this.repository,
     this.onDeviceOcrRunner,
+    this.blurChecker,
   });
 
   final ScanCardRepository repository;
   final OnDeviceOcrRunner? onDeviceOcrRunner;
+  final CardBlurChecker? blurChecker;
 
   Uint8List? _frontBytes;
   Uint8List? _rawFrontBytes;
@@ -34,6 +41,7 @@ class ScanCardProvider extends ChangeNotifier {
 
   bool _isScanning = false;
   bool _isSaving = false;
+  bool _isBlurryCard = false;
   bool _sessionExpired = false;
 
   String? _ocrError;
@@ -57,6 +65,7 @@ class ScanCardProvider extends ChangeNotifier {
   bool get hasBackImage => _backBytes != null;
   bool get isScanning => _isScanning;
   bool get isSaving => _isSaving;
+  bool get isBlurryCard => _isBlurryCard;
   bool get sessionExpired => _sessionExpired;
 
   String? get ocrError => _ocrError;
@@ -78,6 +87,7 @@ class ScanCardProvider extends ChangeNotifier {
     _frontDetectedCorners = detectedCorners;
     _frontFilename = filename;
     _frontAlreadyCropped = wasCropped;
+    _isBlurryCard = false;
     _ocrError = null;
     notifyListeners();
   }
@@ -104,6 +114,7 @@ class ScanCardProvider extends ChangeNotifier {
     _frontDetectedCorners = null;
     _frontFilename = null;
     _frontAlreadyCropped = false;
+    _isBlurryCard = false;
     _ocrError = null;
     notifyListeners();
   }
@@ -119,6 +130,7 @@ class ScanCardProvider extends ChangeNotifier {
   }
 
   void clearMessages() {
+    _isBlurryCard = false;
     _ocrError = null;
     _saveError = null;
     _saveSuccessMessage = null;
@@ -138,6 +150,7 @@ class ScanCardProvider extends ChangeNotifier {
     _backAlreadyCropped = false;
     _isScanning = false;
     _isSaving = false;
+    _isBlurryCard = false;
     _ocrError = null;
     _saveError = null;
     _saveSuccessMessage = null;
@@ -155,6 +168,7 @@ class ScanCardProvider extends ChangeNotifier {
     }
 
     _isScanning = true;
+    _isBlurryCard = false;
     _ocrError = null;
     _saveError = null;
     _saveSuccessMessage = null;
@@ -162,6 +176,17 @@ class ScanCardProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final checker = blurChecker ?? assessCardImageClarityAsync;
+      final blurResult = await checker(_frontBytes!);
+      if (blurResult.isBlurry) {
+        _isBlurryCard = true;
+        _extractedResult = null;
+        _savedContact = null;
+        _isScanning = false;
+        notifyListeners();
+        return false;
+      }
+
       ScanCardExtractResult? result;
       if (onDeviceOcrRunner != null) {
         result = await onDeviceOcrRunner!(

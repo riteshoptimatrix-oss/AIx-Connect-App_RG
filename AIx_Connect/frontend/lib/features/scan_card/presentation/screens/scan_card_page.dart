@@ -636,6 +636,37 @@ class _ScanCardPageState extends State<ScanCardPage> {
                       ],
                     ),
                   ),
+                ] else if (provider.isBlurryCard) ...[
+                  _BlurryCardWarningCard(
+                    isDisabled: _isProcessingImage,
+                    onRetake: () => _openCameraScanner(isFront: true),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _isProcessingImage
+                          ? null
+                          : () => _pickFromGallery(isFront: true),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: AppColors.surfaceWhite,
+                        foregroundColor: AppColors.textPrimary,
+                        side: const BorderSide(color: AppColors.borderLight),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.photo_library_outlined, size: 20),
+                      label: const Text(
+                        'Choose from Gallery',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ),
                 ] else if (provider.extractedResult != null) ...[
                   SizedBox(
                     width: double.infinity,
@@ -1761,6 +1792,87 @@ class _ExtractedContactFormCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+class _BlurryCardWarningCard extends StatelessWidget {
+  const _BlurryCardWarningCard({
+    required this.onRetake,
+    this.isDisabled = false,
+  });
+
+  final VoidCallback onRetake;
+  final bool isDisabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWhite,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppColors.warning.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+        boxShadow: AppColors.softShadow(tint: AppColors.warning),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.blur_on_rounded,
+                  color: AppColors.warning,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Your card image is blurry!',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      "The scanned card isn't clear enough to read. Please retake the photo to ensure all details are visible.",
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.4,
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          BrandButton(
+            label: 'Retake Card',
+            onPressed: isDisabled ? null : onRetake,
+          ),
+        ],
       ),
     );
   }
